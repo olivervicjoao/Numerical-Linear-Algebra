@@ -1,8 +1,4 @@
 #include "../include/solvers.h"
-#include "csr.h"
-#include "vector.h"
-#include <math.h>
-#include <stdlib.h>
 
 SolverStatus cg(const CSR *A, const real *b, real *x, real tol, int max_iter, real *history, SolverInfo *info)
 {
