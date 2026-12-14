@@ -3,6 +3,7 @@
 
 #include "csr.h"
 #include "defines.h"
+#include "preconditioners.h"
 #include "vector.h"
 
 typedef struct
@@ -21,5 +22,6 @@ typedef enum
 } SolverStatus;
 
 SolverStatus cg(const CSR *A, const real *b, real *x, real tol, int max_iter, real *history, SolverInfo *info);
+SolverStatus pcg(const CSR *A, const real *b, real *x, real tol, int max_iter, const real *inv_diag, real *history, SolverInfo *info);
 
 #endif  // SOLVERS_H
