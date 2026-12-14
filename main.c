@@ -1,18 +1,18 @@
+#include "csr.h"
 #include "include/vector.h"
 #include <stdio.h>
 
-int main(int argc, char **argv)
+/* Verifica se dois vetores possuem os mesmos valores,
+ * considerando uma tolerância numérica. */
+static void check_vector(size_t n, const real *x, const real *expected)
 {
-    real x[] = { -3, -4, -1 };
-    real y[] = { -3, -4, -1 };
+    for (size_t i = 0; i < n; ++i)
+    {
+        assert(fabs(x[i] - expected[i]) < 1e-12);
+    }
+}
 
-    printf("Vetor x (vetor original): ");
-    vector_print(3, x);
-    printf("Vetor y (vetor original): ");
-    vector_print(3, y);
-    printf("Vetor y: ");
-    vector_axpy(3, x, y, 0.23124543);
-    vector_print(3, y);
-
+int main(void)
+{
     return 0;
 }
