@@ -1,306 +1,204 @@
-#include <assert.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-#include "csr.h"
-#include "petsc_wrapper.h"
-#include "preconditioners.h"
-#include "problems.h"
-#include "solvers.h"
-#include "vector.h"
+#include "test_petsc.h"
+#include "test_model_problems.h"
+#include "test_suitesparse.h"
 
-/* Funcao auxiliar para comparar nossos solvers com o PETSc */
-
-static PetscErrorCode compare_solvers(const CSR *A, PetscSolverMethod method, PetscBool use_jacobi, real tol, int max_iter, int restart)
+/* Matrizes externas da campanha experimental.
+ * A classificacao SPD foi obtida na SuiteSparse.
+ * A ordem de execucao privilegia as matrizes menores.
+ */
+typedef struct
 {
-    PetscFunctionBeginUser;
-
-    size_t m = (size_t)A->m;
-
-    size_t history_size = (size_t)max_iter + 1;
-
-    // Alocando vetores auxiliares
-
-    real *b, *x_ours, *x_petsc;
-    real *r, *inv_diag, *history;
-
-    b        = calloc(m, sizeof(real));
-    x_ours   = calloc(m, sizeof(real));
-    x_petsc  = calloc(m, sizeof(real));
-    r        = calloc(m, sizeof(real));
-    inv_diag = calloc(m, sizeof(real));
-
-    history = calloc(history_size, sizeof(real));
-
-    if (b == NULL || x_ours == NULL || x_petsc == NULL || r == NULL || inv_diag == NULL || history == NULL)
-    {
-        free(b);
-        free(x_ours);
-        free(x_petsc);
-        free(r);
-        free(inv_diag);
-        free(history);
-
-        SETERRQ(PETSC_COMM_SELF, PETSC_ERR_MEM, "Error allocating auxiliary vectors!");
-    }
-
-    // Inicializando o lado direito
-
-    vector_fill(m, b, 1.0);
-
-    // Construindo o pre-condicionador
-
-    if (use_jacobi)
-    {
-        int result = jacobi_build(A, inv_diag);
-
-        assert(result == 0);
-    }
-
-    const real *preconditioner = use_jacobi ? inv_diag : NULL;
-
-    SolverInfo      info_ours;
-    PetscSolverInfo info_petsc;
-
-    SolverStatus status;
-
-    const char *method_name = NULL;
-
-    /*
-     * Resolvendo o sistema linear utilizando
-     * nossos métodos iterativos
-    */
-
-    switch (method)
-    {
-        case PETSC_SOLVER_CG:
-        {
-            if (use_jacobi)
-            {
-                method_name = "PCG";
-
-                status = pcg(A, b, x_ours, tol, max_iter, preconditioner, history, &info_ours);
-            }
-            else
-            {
-                method_name = "CG";
-
-                status = cg(A, b, x_ours, tol, max_iter, history, &info_ours);
-            }
-
-            break;
-        }
-
-        case PETSC_SOLVER_BICGSTAB:
-        {
-            method_name = "BiCGSTAB";
-
-            status = bicgstab(A, b, x_ours, tol, max_iter, preconditioner, history, &info_ours);
-
-            break;
-        }
-
-        case PETSC_SOLVER_GMRES:
-        {
-            method_name = "GMRES";
-
-            status = gmres(A, b, x_ours, tol, max_iter, restart, preconditioner, history, &info_ours);
-
-            break;
-        }
-
-        default:
-        {
-            free(b);
-            free(x_ours);
-            free(x_petsc);
-            free(r);
-            free(inv_diag);
-            free(history);
-
-            SETERRQ(PETSC_COMM_SELF, PETSC_ERR_ARG_WRONG, "Error: invalid solver method!");
-        }
-    }
-
-    /*
-     * Resolvendo o mesmo sistema linear
-     * utilizando o PETSc
-    */
-
-    PetscCall(petsc_solve(A, b, x_petsc, tol, max_iter, restart, method, use_jacobi, &info_petsc));
-
-    // Calculando a diferença relativa entre as soluções
-
-    vector_copy(m, x_petsc, r);
-    vector_axpy(m, x_ours, r, -1.0);
-
-    real norm_x = vector_norm2(m, x_petsc);
-
-    if (norm_x == 0.0)
-    {
-        norm_x = 1.0;
-    }
-
-    real relative_error = vector_norm2(m, r) / norm_x;
-
-    // Imprimindo os resultados
-
-    printf("\n----------------------------------------\n");
-
-    printf("Metodo = %s\n", method_name);
-
-    printf("Pre-condicionador = %s\n", use_jacobi ? "Jacobi" : "Identidade");
-
-    if (method == PETSC_SOLVER_GMRES)
-    {
-        printf("Restart = %d\n", restart);
-    }
-
-    printf("\nNossa implementacao:\n");
-
-    printf("Status = %d\n", status);
-
-    printf("Iteracoes = %d\n", info_ours.iterations);
-
-    printf("Matvecs = %d\n", info_ours.matvecs);
-
-    printf("Residuo verdadeiro = %.12e\n", info_ours.true_residual);
-
-    printf("\nPETSc:\n");
-
-    printf("Converged reason = %d\n", (int)info_petsc.reason);
-
-    printf("Iteracoes = %" PetscInt_FMT "\n", info_petsc.iterations);
-
-    printf("Residuo verdadeiro = %.12e\n", info_petsc.true_residual);
-
-    printf("\nComparacao:\n");
-
-    printf("Diferenca de iteracoes = %d\n", info_ours.iterations - (int)info_petsc.iterations);
-
-    printf("Diferenca relativa das solucoes = %.12e\n", relative_error);
-
-    // Verificando a convergência dos dois métodos
-
-    assert(status == SOLVER_CONVERGED);
-
-    assert(info_petsc.reason > 0);
-
-    assert(isfinite(info_ours.true_residual));
-    assert(isfinite(info_petsc.true_residual));
-
-    assert(info_ours.true_residual < tol);
-    assert(info_petsc.true_residual < tol);
-
-    // Verificando a diferença entre as soluções
-
-    assert(isfinite(relative_error));
-    assert(relative_error < 1e-6);
-
-    printf("Resultado: OK\n");
-
-    // liberando a memoria auxiliar
-
-    free(b);
-    free(x_ours);
-    free(x_petsc);
-    free(r);
-    free(inv_diag);
-    free(history);
-
-    PetscFunctionReturn(PETSC_SUCCESS);
+    const char *name;
+    PetscBool spd;
+} ExternalMatrix;
+
+static const ExternalMatrix matrices[] = {
+    {"epb1", PETSC_FALSE},
+    {"Pres_Poisson", PETSC_TRUE},
+    {"epb2", PETSC_FALSE},
+    {"apache1", PETSC_TRUE},
+    {"epb3", PETSC_FALSE},
+    {"boneS01", PETSC_TRUE},
+    {"scircuit", PETSC_FALSE},
+    {"apache2", PETSC_TRUE}
+};
+
+static void usage(void)
+{
+    fprintf(stderr,
+        "Usage: ./nla -output_dir <directory> [-test all|validation|model|external]\n"
+        "       [-suite core|full] [-matrix_dir <directory>] [-matrix <name>]\n"
+        "Default: -test all -suite full -matrix_dir resources/matrix\n"
+        "-matrix can only be used with -test external.\n");
+}
+
+/* Montando caminhos e verificando se o buffer e suficiente. */
+static int make_path(char *dest, size_t capacity,
+                     const char *base, const char *suffix)
+{
+    int n = snprintf(dest, capacity, "%s/%s", base, suffix);
+    return n < 0 || (size_t)n >= capacity;
+}
+
+/* Registrando o primeiro erro, mas permitindo executar os outros grupos. */
+static void record_result(const char *name, PetscErrorCode code,
+                          PetscErrorCode *first_error)
+{
+    printf("\n%s: %s (code=%d)\n", name,
+           code == PETSC_SUCCESS ? "COMPLETED" : "ERROR", (int)code);
+    fflush(stdout);
+    if (code != PETSC_SUCCESS && *first_error == PETSC_SUCCESS)
+        *first_error = code;
 }
 
 int main(int argc, char **argv)
 {
-    // Inicializando o PETSc
+    PetscErrorCode ierr = PetscInitialize(&argc, &argv, NULL, NULL);
+    if (ierr != PETSC_SUCCESS) return EXIT_FAILURE;
 
-    PetscCall(PetscInitialize(&argc, &argv, NULL, NULL));
+    char output_dir[PETSC_MAX_PATH_LEN] = {0};
+    char matrix_dir[PETSC_MAX_PATH_LEN] = {0};
+    char test[32] = {0}, suite[32] = {0}, selected[100] = {0};
+    PetscBool informed = PETSC_FALSE;
+    PetscBool set = PETSC_FALSE;
 
-    const int N = 8;
-
-    const real tol   = 1e-8;
-    const real gamma = 20.0;
-
-    const int max_iter = 20000;
-    const int restart  = 30;
-
-    int passed = 0;
-
-    /* TESTES COM POISSON 2D */
-
-    printf("\n========================================\n");
-    printf("         POISSON 2D - PETSc\n");
-    printf("========================================\n");
-
-    CSR *A = poisson2D(N);
-
-    assert(A != NULL);
-
-    printf("N = %d\n", N);
-    printf("Dimensao = %d\n", A->m);
-    printf("nnz = %d\n", A->nnz);
-
-    PetscSolverMethod methods[] = { PETSC_SOLVER_CG, PETSC_SOLVER_BICGSTAB, PETSC_SOLVER_GMRES };
-
-    for (size_t i = 0; i < 3; ++i)
+    // Obtendo os parametros da linha de comando
+    ierr = PetscOptionsGetString(NULL, NULL, "-output_dir", output_dir,
+                                 sizeof(output_dir), &informed);
+    if (ierr == PETSC_SUCCESS)
     {
-        for (int jacobi = 0; jacobi <= 1; ++jacobi)
-        {
-            PetscCall(compare_solvers(A, methods[i], jacobi ? PETSC_TRUE : PETSC_FALSE, tol, max_iter, restart));
+        ierr = PetscOptionsGetString(NULL, NULL, "-test", test, sizeof(test), &set);
+        if (!set) strcpy(test, "all");
+    }
+    if (ierr == PETSC_SUCCESS)
+    {
+        ierr = PetscOptionsGetString(NULL, NULL, "-suite", suite, sizeof(suite), &set);
+        if (!set) strcpy(suite, "full");
+    }
+    if (ierr == PETSC_SUCCESS)
+    {
+        ierr = PetscOptionsGetString(NULL, NULL, "-matrix_dir", matrix_dir,
+                                     sizeof(matrix_dir), &set);
+        if (!set) strcpy(matrix_dir, "resources/matrix");
+    }
+    if (ierr == PETSC_SUCCESS)
+        ierr = PetscOptionsGetString(NULL, NULL, "-matrix", selected,
+                                     sizeof(selected), &set);
 
-            passed += 1;
+    if (ierr != PETSC_SUCCESS) goto finish;
+
+    int all = strcmp(test, "all") == 0;
+    int validation = strcmp(test, "validation") == 0;
+    int model = strcmp(test, "model") == 0;
+    int external = strcmp(test, "external") == 0;
+    int full = strcmp(suite, "full") == 0;
+    size_t count = sizeof(matrices) / sizeof(matrices[0]);
+
+    if (!informed || !output_dir[0] || !matrix_dir[0] ||
+        !(all || validation || model || external) ||
+        !(full || strcmp(suite, "core") == 0) ||
+        (selected[0] && !external))
+    {
+        usage();
+        ierr = PETSC_ERR_ARG_WRONG;
+        goto finish;
+    }
+
+    // Verificando se a matriz selecionada existe na lista
+    if (selected[0])
+    {
+        size_t i;
+        for (i = 0; i < count; ++i)
+            if (strcmp(matrices[i].name, selected) == 0) break;
+        if (i == count)
+        {
+            fprintf(stderr, "Error: unknown matrix %s\n", selected);
+            ierr = PETSC_ERR_ARG_WRONG;
+            goto finish;
         }
     }
 
-    csr_free(A);
-
-    /* TESTES COM CONVECCAO-DIFUSAO 2D */
-
-    printf("\n========================================\n");
-    printf("     CONVECCAO-DIFUSAO 2D - PETSc\n");
-    printf("========================================\n");
-
-    A = convectionDiffusion2D(N, gamma);
-
-    assert(A != NULL);
-
-    printf("N = %d\n", N);
-    printf("Dimensao = %d\n", A->m);
-    printf("nnz = %d\n", A->nnz);
-    printf("Gamma = %.2f\n", gamma);
-
-    /*
-     * Não utilizamos CG neste problema,
-     * pois a matriz não é simétrica.
-    */
-
-    for (size_t i = 1; i < 3; ++i)
+    PetscMPIInt mpi_size;
+    if (MPI_Comm_size(PETSC_COMM_WORLD, &mpi_size) != 0 || mpi_size != 1)
     {
-        for (int jacobi = 0; jacobi <= 1; ++jacobi)
-        {
-            PetscCall(compare_solvers(A, methods[i], jacobi ? PETSC_TRUE : PETSC_FALSE, tol, max_iter, restart));
+        fprintf(stderr, "Error: run with one MPI process!\n");
+        ierr = PETSC_ERR_SUP;
+        goto finish;
+    }
 
-            passed += 1;
+    // Verificando todos os arquivos de entrada antes de iniciar a campanha
+    if (all || external)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (selected[0] && strcmp(selected, matrices[i].name) != 0) continue;
+            char suffix[128], path[PETSC_MAX_PATH_LEN];
+            snprintf(suffix, sizeof(suffix), "%s/%s.mtx",
+                     matrices[i].spd ? "SPD" : "NSPD", matrices[i].name);
+            if (make_path(path, sizeof(path), matrix_dir, suffix))
+            {
+                ierr = PETSC_ERR_ARG_WRONG;
+                goto finish;
+            }
+            FILE *input = fopen(path, "r");
+            if (!input)
+            {
+                fprintf(stderr, "Error opening matrix: %s\n", path);
+                ierr = PETSC_ERR_FILE_OPEN;
+                goto finish;
+            }
+            fclose(input);
         }
     }
 
-    csr_free(A);
+    char dir[PETSC_MAX_PATH_LEN];
+    PetscErrorCode code;
 
-    /* RESULTADO FINAL */
+    // Executando a suite de validacao do modulo KSP
+    if (all || validation)
+    {
+        if (make_path(dir, sizeof(dir), output_dir, "ksp/validation"))
+        { ierr = PETSC_ERR_ARG_WRONG; goto finish; }
+        code = test_petsc(dir);
+        record_result("KSP validation", code, &ierr);
+    }
 
-    printf("\n========================================\n");
-    printf("            RESULTADO FINAL\n");
-    printf("========================================\n");
+    // Executando os problemas modelo
+    if (all || model)
+    {
+        if (make_path(dir, sizeof(dir), output_dir, full ? "model/full" : "model/core"))
+        { ierr = PETSC_ERR_ARG_WRONG; goto finish; }
+        code = test_model_problems(dir, full ? PETSC_TRUE : PETSC_FALSE);
+        record_result("Model experiments", code, &ierr);
+    }
 
-    printf("Comparacoes aprovadas = %d/10\n", passed);
+    // Executando todas as matrizes externas, uma por vez
+    if (all || external)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (selected[0] && strcmp(selected, matrices[i].name) != 0) continue;
+            char suffix[128], path[PETSC_MAX_PATH_LEN];
+            const char *kind = matrices[i].spd ? "SPD" : "NSPD";
+            snprintf(suffix, sizeof(suffix), "%s/%s.mtx", kind, matrices[i].name);
+            if (make_path(path, sizeof(path), matrix_dir, suffix))
+            { ierr = PETSC_ERR_ARG_WRONG; goto finish; }
+            snprintf(suffix, sizeof(suffix), "suitesparse/%s/%s", kind, matrices[i].name);
+            if (make_path(dir, sizeof(dir), output_dir, suffix))
+            { ierr = PETSC_ERR_ARG_WRONG; goto finish; }
+            code = test_suitesparse_matrix(matrices[i].name, path, matrices[i].spd, dir);
+            record_result(matrices[i].name, code, &ierr);
+        }
+    }
 
-    printf("\nTodos os testes passaram.\n");
-
-    // Finalizando o PETSc
-
-    PetscCall(PetscFinalize());
-
-    return EXIT_SUCCESS;
+finish:
+    {
+        PetscErrorCode finalize_error = PetscFinalize();
+        return (ierr == PETSC_SUCCESS && finalize_error == PETSC_SUCCESS) ?
+               EXIT_SUCCESS : EXIT_FAILURE;
+    }
 }

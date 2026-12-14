@@ -306,3 +306,6 @@ resources/vectors/
 resources/matrix/
 build-sanitize/
 build-petsc/
+results/
+build-release/
+play_test_command.txt
