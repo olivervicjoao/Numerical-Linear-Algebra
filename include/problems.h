@@ -11,5 +11,6 @@
 #include "vector.h"
 
 CSR *poisson2D(int N);
+CSR *convectionDiffusion2D(int N, real gamma);
 
 #endif  // PROBLEMS_H
