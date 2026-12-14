@@ -1,125 +1,306 @@
-#include "include/problems.h"
+#include <assert.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
-/* Verifica se dois vetores possuem os mesmos valores,
- * considerando uma tolerância numérica. */
-static void check_vector(size_t n, const real *x, const real *expected)
+#include "csr.h"
+#include "petsc_wrapper.h"
+#include "preconditioners.h"
+#include "problems.h"
+#include "solvers.h"
+#include "vector.h"
+
+/* Funcao auxiliar para comparar nossos solvers com o PETSc */
+
+static PetscErrorCode compare_solvers(const CSR *A, PetscSolverMethod method, PetscBool use_jacobi, real tol, int max_iter, int restart)
 {
-    for (size_t i = 0; i < n; ++i)
+    PetscFunctionBeginUser;
+
+    size_t m = (size_t)A->m;
+
+    size_t history_size = (size_t)max_iter + 1;
+
+    // Alocando vetores auxiliares
+
+    real *b, *x_ours, *x_petsc;
+    real *r, *inv_diag, *history;
+
+    b        = calloc(m, sizeof(real));
+    x_ours   = calloc(m, sizeof(real));
+    x_petsc  = calloc(m, sizeof(real));
+    r        = calloc(m, sizeof(real));
+    inv_diag = calloc(m, sizeof(real));
+
+    history = calloc(history_size, sizeof(real));
+
+    if (b == NULL || x_ours == NULL || x_petsc == NULL || r == NULL || inv_diag == NULL || history == NULL)
     {
-        assert(fabs(x[i] - expected[i]) < 1e-12);
+        free(b);
+        free(x_ours);
+        free(x_petsc);
+        free(r);
+        free(inv_diag);
+        free(history);
+
+        SETERRQ(PETSC_COMM_SELF, PETSC_ERR_MEM, "Error allocating auxiliary vectors!");
     }
-}
 
-static void check_symmetry(const CSR *A)
-{
-    assert(A->m == A->n);
+    // Inicializando o lado direito
 
-    /* Percorre todas as linhas da matriz */
-    for (int i = 0; i < A->m; ++i)
+    vector_fill(m, b, 1.0);
+
+    // Construindo o pre-condicionador
+
+    if (use_jacobi)
     {
-        /* Percorre os elementos armazenados na linha i */
-        for (int p = A->rowptr[i]; p < A->rowptr[i + 1]; ++p)
+        int result = jacobi_build(A, inv_diag);
+
+        assert(result == 0);
+    }
+
+    const real *preconditioner = use_jacobi ? inv_diag : NULL;
+
+    SolverInfo      info_ours;
+    PetscSolverInfo info_petsc;
+
+    SolverStatus status;
+
+    const char *method_name = NULL;
+
+    /*
+     * Resolvendo o sistema linear utilizando
+     * nossos métodos iterativos
+    */
+
+    switch (method)
+    {
+        case PETSC_SOLVER_CG:
         {
-            int j     = A->colind[p];
-            int found = 0;
-
-            /* Procura a_ji na linha j */
-            for (int q = A->rowptr[j]; q < A->rowptr[j + 1]; ++q)
+            if (use_jacobi)
             {
-                if (A->colind[q] == i)
-                {
-                    /* Verifica se a_ij == a_ji */
-                    assert(fabs(A->val[p] - A->val[q]) < 1e-12);
+                method_name = "PCG";
 
-                    found = 1;
-                    break;
-                }
+                status = pcg(A, b, x_ours, tol, max_iter, preconditioner, history, &info_ours);
+            }
+            else
+            {
+                method_name = "CG";
+
+                status = cg(A, b, x_ours, tol, max_iter, history, &info_ours);
             }
 
-            /* O elemento simétrico deve existir */
-            assert(found);
+            break;
+        }
+
+        case PETSC_SOLVER_BICGSTAB:
+        {
+            method_name = "BiCGSTAB";
+
+            status = bicgstab(A, b, x_ours, tol, max_iter, preconditioner, history, &info_ours);
+
+            break;
+        }
+
+        case PETSC_SOLVER_GMRES:
+        {
+            method_name = "GMRES";
+
+            status = gmres(A, b, x_ours, tol, max_iter, restart, preconditioner, history, &info_ours);
+
+            break;
+        }
+
+        default:
+        {
+            free(b);
+            free(x_ours);
+            free(x_petsc);
+            free(r);
+            free(inv_diag);
+            free(history);
+
+            SETERRQ(PETSC_COMM_SELF, PETSC_ERR_ARG_WRONG, "Error: invalid solver method!");
         }
     }
+
+    /*
+     * Resolvendo o mesmo sistema linear
+     * utilizando o PETSc
+    */
+
+    PetscCall(petsc_solve(A, b, x_petsc, tol, max_iter, restart, method, use_jacobi, &info_petsc));
+
+    // Calculando a diferença relativa entre as soluções
+
+    vector_copy(m, x_petsc, r);
+    vector_axpy(m, x_ours, r, -1.0);
+
+    real norm_x = vector_norm2(m, x_petsc);
+
+    if (norm_x == 0.0)
+    {
+        norm_x = 1.0;
+    }
+
+    real relative_error = vector_norm2(m, r) / norm_x;
+
+    // Imprimindo os resultados
+
+    printf("\n----------------------------------------\n");
+
+    printf("Metodo = %s\n", method_name);
+
+    printf("Pre-condicionador = %s\n", use_jacobi ? "Jacobi" : "Identidade");
+
+    if (method == PETSC_SOLVER_GMRES)
+    {
+        printf("Restart = %d\n", restart);
+    }
+
+    printf("\nNossa implementacao:\n");
+
+    printf("Status = %d\n", status);
+
+    printf("Iteracoes = %d\n", info_ours.iterations);
+
+    printf("Matvecs = %d\n", info_ours.matvecs);
+
+    printf("Residuo verdadeiro = %.12e\n", info_ours.true_residual);
+
+    printf("\nPETSc:\n");
+
+    printf("Converged reason = %d\n", (int)info_petsc.reason);
+
+    printf("Iteracoes = %" PetscInt_FMT "\n", info_petsc.iterations);
+
+    printf("Residuo verdadeiro = %.12e\n", info_petsc.true_residual);
+
+    printf("\nComparacao:\n");
+
+    printf("Diferenca de iteracoes = %d\n", info_ours.iterations - (int)info_petsc.iterations);
+
+    printf("Diferenca relativa das solucoes = %.12e\n", relative_error);
+
+    // Verificando a convergência dos dois métodos
+
+    assert(status == SOLVER_CONVERGED);
+
+    assert(info_petsc.reason > 0);
+
+    assert(isfinite(info_ours.true_residual));
+    assert(isfinite(info_petsc.true_residual));
+
+    assert(info_ours.true_residual < tol);
+    assert(info_petsc.true_residual < tol);
+
+    // Verificando a diferença entre as soluções
+
+    assert(isfinite(relative_error));
+    assert(relative_error < 1e-6);
+
+    printf("Resultado: OK\n");
+
+    // liberando a memoria auxiliar
+
+    free(b);
+    free(x_ours);
+    free(x_petsc);
+    free(r);
+    free(inv_diag);
+    free(history);
+
+    PetscFunctionReturn(PETSC_SUCCESS);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    int sizes[] = { 1, 2, 3, 4, 32, 64, 128, 256 };
+    // Inicializando o PETSc
 
-    int expected_nnz[] = { 1, 12, 33, 64, 4992, 20224, 81408, 326656 };
+    PetscCall(PetscInitialize(&argc, &argv, NULL, NULL));
 
-    size_t num_tests = sizeof(sizes) / sizeof(sizes[0]);
+    const int N = 8;
 
-    for (size_t t = 0; t < num_tests; ++t)
+    const real tol   = 1e-8;
+    const real gamma = 20.0;
+
+    const int max_iter = 20000;
+    const int restart  = 30;
+
+    int passed = 0;
+
+    /* TESTES COM POISSON 2D */
+
+    printf("\n========================================\n");
+    printf("         POISSON 2D - PETSc\n");
+    printf("========================================\n");
+
+    CSR *A = poisson2D(N);
+
+    assert(A != NULL);
+
+    printf("N = %d\n", N);
+    printf("Dimensao = %d\n", A->m);
+    printf("nnz = %d\n", A->nnz);
+
+    PetscSolverMethod methods[] = { PETSC_SOLVER_CG, PETSC_SOLVER_BICGSTAB, PETSC_SOLVER_GMRES };
+
+    for (size_t i = 0; i < 3; ++i)
     {
-        int N = sizes[t];
-
-        printf("\nTestando Poisson 2D com N = %d\n", N);
-
-        CSR *A = poisson2D(N);
-
-        if (A == NULL)
+        for (int jacobi = 0; jacobi <= 1; ++jacobi)
         {
-            fprintf(stderr, "Error creating matrix!\n");
-            return 1;
+            PetscCall(compare_solvers(A, methods[i], jacobi ? PETSC_TRUE : PETSC_FALSE, tol, max_iter, restart));
+
+            passed += 1;
         }
-
-        /* TESTE A: dimensões e quantidade de não nulos */
-        assert(A->m == N * N);
-        assert(A->n == N * N);
-        assert(A->nnz == expected_nnz[t]);
-
-        printf("Dimensoes: %d x %d\n", A->m, A->n);
-        printf("nnz = %d\n", A->nnz);
-
-        /* TESTE B: estrutura CSR */
-        assert(csr_check(A) == 0);
-
-        printf("Estrutura CSR: OK\n");
-
-        /* TESTE C: simetria */
-        check_symmetry(A);
-
-        printf("Simetria: OK\n");
-
-        /* TESTE D: coeficientes do estêncil */
-
-        real h           = 1.0 / (N + 1.0);
-        real diagonal    = 4.0 / (h * h);
-        real offdiagonal = -1.0 / (h * h);
-
-        for (int i = 0; i < A->m; ++i)
-        {
-            int diagonal_count = 0;
-
-            for (int p = A->rowptr[i]; p < A->rowptr[i + 1]; ++p)
-            {
-                if (A->colind[p] == i)
-                {
-                    assert(fabs(A->val[p] - diagonal) < 1e-12 * fabs(diagonal));
-
-                    ++diagonal_count;
-                }
-                else
-                {
-                    assert(fabs(A->val[p] - offdiagonal) < 1e-12 * fabs(offdiagonal));
-                }
-            }
-
-            /* Cada linha deve possuir exatamente
-             * um elemento diagonal */
-            assert(diagonal_count == 1);
-        }
-
-        printf("Coeficientes do estencil: OK\n");
-
-        csr_free(A);
-
-        printf("Teste aprovado.\n");
     }
+
+    csr_free(A);
+
+    /* TESTES COM CONVECCAO-DIFUSAO 2D */
+
+    printf("\n========================================\n");
+    printf("     CONVECCAO-DIFUSAO 2D - PETSc\n");
+    printf("========================================\n");
+
+    A = convectionDiffusion2D(N, gamma);
+
+    assert(A != NULL);
+
+    printf("N = %d\n", N);
+    printf("Dimensao = %d\n", A->m);
+    printf("nnz = %d\n", A->nnz);
+    printf("Gamma = %.2f\n", gamma);
+
+    /*
+     * Não utilizamos CG neste problema,
+     * pois a matriz não é simétrica.
+    */
+
+    for (size_t i = 1; i < 3; ++i)
+    {
+        for (int jacobi = 0; jacobi <= 1; ++jacobi)
+        {
+            PetscCall(compare_solvers(A, methods[i], jacobi ? PETSC_TRUE : PETSC_FALSE, tol, max_iter, restart));
+
+            passed += 1;
+        }
+    }
+
+    csr_free(A);
+
+    /* RESULTADO FINAL */
+
+    printf("\n========================================\n");
+    printf("            RESULTADO FINAL\n");
+    printf("========================================\n");
+
+    printf("Comparacoes aprovadas = %d/10\n", passed);
 
     printf("\nTodos os testes passaram.\n");
 
-    return 0;
+    // Finalizando o PETSc
+
+    PetscCall(PetscFinalize());
+
+    return EXIT_SUCCESS;
 }

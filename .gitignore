@@ -305,3 +305,4 @@ pyrightconfig.json
 resources/vectors/
 resources/matrix/
 build-sanitize/
+build-petsc/
