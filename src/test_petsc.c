@@ -276,8 +276,13 @@ static int compare_solvers(const CSR *A, const char *problem,
     real *b = NULL, *x_ours = NULL, *x_petsc = NULL, *r = NULL;
     real *inv_diag = NULL, *history = NULL, *expected = NULL;
 
-    SolverInfo ours = {0, 0, NAN};
-    PetscSolverInfo reference = {0, KSP_CONVERGED_ITERATING, NAN};
+    SolverInfo ours = {.true_residual = NAN};
+    PetscSolverInfo reference = {
+        .reason = KSP_CONVERGED_ITERATING,
+        .true_residual = NAN,
+        .matvecs = -1,
+        .matvec_seconds = NAN
+    };
     SolverStatus status = SOLVER_ERROR;
     PetscErrorCode ierr = PETSC_SUCCESS;
     real residual_ours = NAN, residual_petsc = NAN;
@@ -456,8 +461,9 @@ static int compare_solvers(const CSR *A, const char *problem,
         }
         else if (method == PETSC_SOLVER_BICGSTAB)
         {
-            passed = passed && (ours.matvecs == 2*k + 2 ||
-                                (k > 0 && ours.matvecs == 2*k + 1));
+            passed = passed && ours.full_iterations >= 0 &&
+                     ours.full_iterations <= k &&
+                     ours.matvecs == k + ours.full_iterations + 2 + ours.residual_restarts;
         }
         else if (k == 0)
         {

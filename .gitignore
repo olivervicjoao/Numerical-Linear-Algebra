@@ -302,10 +302,12 @@ poetry.toml
 pyrightconfig.json
 
 # End of https://www.toptal.com/developers/gitignore/api/c,cmake,linux,macos,python,cuda
-resources/vectors/
-resources/matrix/
+resources/**/*.mtx
 build-sanitize/
+build-release/
 build-petsc/
 results/
-build-release/
+
 play_test_command.txt
+
+**/**/*.zip

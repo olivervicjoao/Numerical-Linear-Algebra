@@ -36,11 +36,10 @@ def main(directory):
         row = dict(zip(keys, key))
         for impl, suffix in (("Own", "own"), ("PETSc", "petsc")):
             r = pair[impl]
-            for field in ("status", "iterations", "true_residual", "verified_residual", "seconds", "seconds_per_iteration", "repetition"):
-                row[f"{field}_{suffix}"] = r[field]
+            for field in ("status", "iterations", "true_residual", "verified_residual", "seconds", "seconds_per_iteration", "repetition", "matvecs", "matvec_seconds", "matvec_percentage", "median_matvec_seconds", "median_matvec_percentage", "residual_restarts"):
+                row[f"{field}_{suffix}"] = r.get(field, "NA")
         row["bicgstab_full_iterations_own"] = pair["Own"]["bicgstab_full_iterations"]
         row["seconds_per_full_iteration_own"] = pair["Own"]["seconds_per_full_iteration"]
-        row["matvecs_own"] = pair["Own"]["matvecs"]
         row["work_vectors_own"] = pair["Own"]["work_vectors"]
         comparisons.append(row)
     write_csv(directory / "model_comparison.csv", comparisons)

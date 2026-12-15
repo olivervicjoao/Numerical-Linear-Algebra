@@ -110,6 +110,9 @@ typedef struct
     int code;
     const char *status;
     real seconds, residual, error_inf, verified_residual;
+    int residual_restarts;
+    real matvec_seconds, matvec_percentage;
+    real median_matvec_seconds, median_matvec_percentage;
 } RunResult;
 
 /* Medicao do tempo de parede (monotonico) */
@@ -137,6 +140,25 @@ static int compare_time(const void *a, const void *b)
     real x = ((const RunResult *)a)->seconds;
     real y = ((const RunResult *)b)->seconds;
     return (x > y) - (x < y);
+}
+
+/* Mediana independente: se alguma medicao estiver indisponivel, retorna NA. */
+static int compare_real(const void *a, const void *b)
+{
+    real x = *(const real *)a, y = *(const real *)b;
+    return (x > y) - (x < y);
+}
+
+static real median_metric(const RunResult *runs, int percentage)
+{
+    real values[REPETITIONS];
+    for (int i = 0; i < REPETITIONS; ++i)
+    {
+        values[i] = percentage ? runs[i].matvec_percentage : runs[i].matvec_seconds;
+        if (!isfinite(values[i])) return NAN;
+    }
+    qsort(values, REPETITIONS, sizeof(values[0]), compare_real);
+    return values[REPETITIONS / 2];
 }
 
 /* Imprimindo um numero ou NA quando nao se aplica */
@@ -170,7 +192,12 @@ static void write_run(FILE *f, const MatrixCase *matrix, const SolverCase *solve
     write_real(f, r->residual); fputc(',', f);
     write_real(f, r->error_inf); fputc(',', f);
     write_real(f, r->verified_residual); fputc(',', f);
-    write_real(f, r->full_iterations > 0 ? r->seconds / r->full_iterations : NAN);
+    write_real(f, r->full_iterations > 0 ? r->seconds / r->full_iterations : NAN); fputc(',', f);
+    write_int(f, r->residual_restarts); fputc(',', f);
+    write_real(f, r->matvec_seconds); fputc(',', f);
+    write_real(f, r->matvec_percentage); fputc(',', f);
+    write_real(f, r->median_matvec_seconds); fputc(',', f);
+    write_real(f, r->median_matvec_percentage);
     fprintf(f, ",%s,%d,%.17g\n", matrix->group, matrix->N, matrix->gamma);
 }
 
@@ -203,7 +230,11 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
 
     if (solver->jacobi && !jacobi_ok)
     {
-        RunResult skipped = {0, -1, -1, -1, 0, "SKIPPED_JACOBI", NAN, NAN, NAN, NAN};
+        RunResult skipped = {.iterations = -1, .matvecs = -1, .full_iterations = -1,
+                             .status = "SKIPPED_JACOBI", .seconds = NAN, .residual = NAN,
+                             .error_inf = NAN, .verified_residual = NAN, .residual_restarts = -1,
+                             .matvec_seconds = NAN, .matvec_percentage = NAN,
+                             .median_matvec_seconds = NAN, .median_matvec_percentage = NAN};
         write_run(medians, matrix, solver, implementation, restart, vectors, &skipped);
         printf("%s / %s / Jacobi: skipped (invalid diagonal)\n", matrix->name, solver->name);
         return PETSC_SUCCESS;
@@ -211,10 +242,17 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
 
     RunResult result[REPETITIONS];
     PetscErrorCode failure = PETSC_SUCCESS;
-    for (int rep = 0; rep < REPETITIONS; ++rep)
+    // Uma resolucao completa de aquecimento por configuracao e implementacao.
+    // Ela nao entra nos CSVs, nos historicos nem na mediana.
+    for (int rep = -1; rep < REPETITIONS; ++rep)
     {
-        RunResult *r = &result[rep];
-        *r = (RunResult){rep + 1, -1, -1, -1, 0, "ERROR", NAN, NAN, NAN, NAN};
+        RunResult warmup;
+        RunResult *r = rep < 0 ? &warmup : &result[rep];
+        *r = (RunResult){.repetition = rep + 1, .iterations = -1, .matvecs = -1,
+                         .full_iterations = -1, .status = "ERROR", .seconds = NAN,
+                         .residual = NAN, .error_inf = NAN, .verified_residual = NAN,
+                         .residual_restarts = -1, .matvec_seconds = NAN, .matvec_percentage = NAN,
+                         .median_matvec_seconds = NAN, .median_matvec_percentage = NAN};
         vector_fill(m, x, 0.0);
         if (!petsc) vector_fill((size_t)max_iter + 1, history, NAN);
         real t0, t1;
@@ -236,6 +274,8 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
             else
             {
                 r->iterations = (int)info.iterations;
+                r->matvecs = (int)info.matvecs;
+                r->matvec_seconds = info.matvec_seconds;
                 r->code = (int)info.reason;
                 r->residual = info.true_residual;
                 r->status = info.reason > 0 ? "CONVERGED" : "PETSC_NOT_CONVERGED";
@@ -243,7 +283,7 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
         }
         else
         {
-            SolverInfo info = {0, 0, NAN};
+            SolverInfo info = {.true_residual = NAN};
             const real *M = solver->jacobi ? inv_diag : NULL;
             SolverStatus status = SOLVER_ERROR;
 
@@ -268,16 +308,18 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
             {
                 r->iterations = info.iterations;
                 r->matvecs = info.matvecs;
+                r->matvec_seconds = info.matvec_seconds;
                 r->residual = info.true_residual;
-                /* A convencao do professor conta apenas os ciclos completos
-                 * do BiCGSTAB. A nossa conta tambem a ultima etapa parcial.
-                 * A formula abaixo vale para saidas normais, nao breakdown. */
-                if (solver->method == PETSC_SOLVER_BICGSTAB &&
-                    (status == SOLVER_CONVERGED || status == SOLVER_MAX_ITER) &&
-                    info.matvecs >= 2)
-                    r->full_iterations = (info.matvecs - 2) / 2;
+                // Matvecs extras de verificacao nao contam como ciclos completos.
+                if (solver->method == PETSC_SOLVER_BICGSTAB)
+                {
+                    r->full_iterations = info.full_iterations;
+                    r->residual_restarts = info.residual_restarts;
+                }
 
-                if (info.iterations >= 0 && info.iterations <= max_iter)
+                if (info.iterations < 0 || info.iterations > max_iter)
+                    failure = PETSC_ERR_PLIB;
+                else if (rep >= 0)
                     for (int k = 0; k <= info.iterations; ++k)
                     {
                         fprintf(histories, "%s,%s,%s,%d,%d,%d,%s,%d,%.17g,",
@@ -287,11 +329,19 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
                                 rep + 1, k, matrix->group, matrix->N, matrix->gamma);
                         write_real(histories, history[k]); fputc('\n', histories);
                     }
-                else failure = PETSC_ERR_PLIB;
             }
         }
 
+        if (rep < 0)
+        {
+            if (failure != PETSC_SUCCESS) return failure;
+            continue;
+        }
+
         r->seconds = t1 - t0;
+        if (isfinite(r->matvec_seconds) && r->matvec_seconds >= 0.0 &&
+            r->seconds > 0.0 && r->matvec_seconds <= r->seconds)
+            r->matvec_percentage = 100.0 * (r->matvec_seconds / r->seconds);
         // A solucao exata nao e conhecida para b = 1.
         r->error_inf = NAN;
 
@@ -325,7 +375,10 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
     /* Selecionando a execucao cujo tempo e a mediana das cinco repeticoes.
      * Os outros campos desta linha pertencem a essa mesma execucao. */
     qsort(result, REPETITIONS, sizeof(result[0]), compare_time);
-    write_run(medians, matrix, solver, implementation, restart, vectors, &result[REPETITIONS / 2]);
+    RunResult median = result[REPETITIONS / 2];
+    median.median_matvec_seconds = median_metric(result, 0);
+    median.median_matvec_percentage = median_metric(result, 1);
+    write_run(medians, matrix, solver, implementation, restart, vectors, &median);
     return fflush(medians) == 0 ? PETSC_SUCCESS : PETSC_ERR_FILE_WRITE;
 }
 
@@ -449,7 +502,7 @@ cleanup:
     return ierr;
 }
 
-PetscErrorCode test_model_problems(const char *output_dir, PetscBool extended)
+static PetscErrorCode test_model_suite(const char *output_dir, PetscBool extended, PetscBool smoke)
 {
     PetscFunctionBeginUser;
     PetscCheck(output_dir && *output_dir, PETSC_COMM_SELF, PETSC_ERR_ARG_WRONG,
@@ -474,7 +527,7 @@ PetscErrorCode test_model_problems(const char *output_dir, PetscBool extended)
     }
 
     fputs("matrix,m,n,nnz,nnz_per_row,symmetric,spd_declared,missing_diagonal,zero_diagonal,nonpositive_diagonal,jacobi_ok,diag_min,diag_max,norm_b,jacobi_build_seconds,group,N,gamma\n", metadata);
-    const char *header = "matrix,implementation,method,preconditioner,restart,repetition,status,code,iterations,bicgstab_full_iterations,matvecs,work_vectors,seconds,seconds_per_iteration,true_residual,error_inf,verified_residual,seconds_per_full_iteration,group,N,gamma\n";
+    const char *header = "matrix,implementation,method,preconditioner,restart,repetition,status,code,iterations,bicgstab_full_iterations,matvecs,work_vectors,seconds,seconds_per_iteration,true_residual,error_inf,verified_residual,seconds_per_full_iteration,residual_restarts,matvec_seconds,matvec_percentage,median_matvec_seconds,median_matvec_percentage,group,N,gamma\n";
     fputs(header, runs); fputs(header, medians);
     fputs("matrix,method,preconditioner,restart,repetition,iteration,group,N,gamma,relative_residual\n", histories);
     char version[256];
@@ -483,12 +536,34 @@ PetscErrorCode test_model_problems(const char *output_dir, PetscBool extended)
     fprintf(summary, "%s\nmode=%s\ntol=1e-8; max_iter=20000; repetitions=%d\n"
             "b=ones; x0=0; serial; CLOCK_MONOTONIC\n"
             "Timings: full solver calls; own Jacobi setup separate; PETSc setup included.\n"
-            "PETSc internal MatMult counts, memory and residual history: not instrumented.\n"
-            "Time fraction in MatMult not instrumented. Model exact solution not supplied (error_inf=NA).\n"
+            "One unrecorded full warmup per applicable configuration and implementation.\n"
+            "Own: CLOCK_MONOTONIC around csr_matvec; PETSc: MatMult profiling delta.\n"
+            "Matvecs include solver residual checks, exclude independent verification.\n"
+            "Percentage = 100 * matvec_seconds / seconds (NA if invalid/unavailable).\n"
+            "PETSc internal work vectors, residual history, full BiCGSTAB cycles and residual restarts: NA.\n"
+            "Independent medians of matvec seconds and percentages in median rows only.\n"
+            "Model exact solution not supplied (error_inf=NA).\n"
             "Median rows select the run with median elapsed time; non-convergence recorded.\n"
             "Baseline GMRES(30) rows also serve as restart study reference.\n"
             "Do not enable PETSc monitors or override solver options for benchmark runs.\n",
-            version, extended ? "full" : "core", REPETITIONS);
+            version, smoke ? "smoke" : (extended ? "full" : "core"), REPETITIONS);
+
+    // Smoke: malha pequena, todos os metodos e reinicios com/sem Jacobi.
+    // Mantem as cinco repeticoes e o mesmo caminho de exportacao.
+    if (smoke)
+    {
+        for (int spd = 1; spd >= 0; --spd)
+        {
+            MatrixCase matrix = {spd ? "Poisson" : "ConvectionDiffusion", "smoke", 8, spd ? 0.0 : 20.0, spd};
+            for (int mode = 0; mode <= 2; ++mode)
+            {
+                matrix.group = mode == 0 ? "smoke" : (mode == 1 ? "smoke_restart_jacobi" : "smoke_restart_identity");
+                ierr = run_matrix(&matrix, mode, metadata, runs, medians, histories, &comparisons);
+                if (ierr != PETSC_SUCCESS) goto finish;
+            }
+        }
+        goto finish;
+    }
 
     /* Experimentos obrigatorios: 40 comparacoes + 8 de restart */
     const int sizes[] = {32, 64, 128, 256};
@@ -543,7 +618,7 @@ PetscErrorCode test_model_problems(const char *output_dir, PetscBool extended)
     }
 finish:
     fprintf(summary, "Completed comparisons: %d/%d\nExecution error code: %d\n",
-            comparisons, extended ? 90 : 48, (int)ierr);
+            comparisons, smoke ? 18 : (extended ? 90 : 48), (int)ierr);
 cleanup:
     {
         FILE *files[] = {metadata, runs, medians, histories, summary};
@@ -558,4 +633,14 @@ cleanup:
     if (ierr == PETSC_SUCCESS)
         printf("Model experiments completed: %d comparisons, %d runs (%s)\n", comparisons, comparisons * 2 * REPETITIONS, output_dir);
     PetscFunctionReturn(ierr);
+}
+
+PetscErrorCode test_model_problems(const char *output_dir, PetscBool extended)
+{
+    return test_model_suite(output_dir, extended, PETSC_FALSE);
+}
+
+PetscErrorCode test_model_smoke(const char *output_dir)
+{
+    return test_model_suite(output_dir, PETSC_FALSE, PETSC_TRUE);
 }

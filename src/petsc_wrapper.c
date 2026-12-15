@@ -1,4 +1,5 @@
 #include <math.h>
+#include <petsclog.h>
 
 #include "../include/petsc_wrapper.h"
 
@@ -68,6 +69,8 @@ petsc_solve(const CSR *A, const real *b, real *x, real tol, int max_iter, int re
     info->iterations    = 0;
     info->reason        = KSP_CONVERGED_ITERATING;
     info->true_residual = NAN;
+    info->matvecs       = -1;
+    info->matvec_seconds = NAN;
 
     // Calculando a norma do lado direito
     real norm_b = vector_norm2((size_t)A->m, b);
@@ -110,7 +113,13 @@ petsc_solve(const CSR *A, const real *b, real *x, real tol, int max_iter, int re
     KSP ksp;
     PC  pc;
 
-    // Criando a matriz do PETSc
+    // Ativando o profiler nativo. Chamadas repetidas sao permitidas.
+    // O projeto executa sequencialmente, com um unico processo MPI.
+#if defined(PETSC_USE_LOG)
+    PetscCall(PetscLogDefaultBegin());
+#endif
+
+    // Criando a matriz do PETSc (registra os eventos da classe Mat)
     PetscCall(csr_to_petsc(A, &B));
 
     // Criando os vetores utilizando nossos arrays
@@ -240,6 +249,19 @@ petsc_solve(const CSR *A, const real *b, real *x, real tol, int max_iter, int re
 
     PetscCall(KSPSetFromOptions(ksp));
 
+    // Estatisticas acumuladas antes da resolucao.
+    // PETSC_DETERMINE seleciona o estagio de logging atual.
+#if defined(PETSC_USE_LOG)
+    PetscLogEvent matmult_event = -1;
+    PetscEventPerfInfo before = {0}, after = {0};
+
+    PetscCall(PetscLogEventGetId("MatMult", &matmult_event));
+    if (matmult_event >= 0)
+    {
+        PetscCall(PetscLogEventGetPerfInfo(PETSC_DETERMINE, matmult_event, &before));
+    }
+#endif
+
     // Resolvendo o sistema linear
     PetscCall(KSPSolve(ksp, rhs, sol));
 
@@ -264,6 +286,27 @@ petsc_solve(const CSR *A, const real *b, real *x, real tol, int max_iter, int re
     PetscCall(VecNorm(r, NORM_2, &residual));
 
     info->true_residual = residual / norm_b;
+
+    // Incluindo o MatMult utilizado para verificar o residuo verdadeiro.
+    // A diferenca exclui os eventos das resolucoes anteriores.
+#if defined(PETSC_USE_LOG)
+    if (matmult_event >= 0)
+    {
+        PetscCall(PetscLogEventGetPerfInfo(PETSC_DETERMINE, matmult_event, &after));
+
+        // Deve haver pelo menos um evento: o MatMult final acima.
+        // Se o logging estiver desativado, mantemos -1 e NAN.
+        if (after.count > before.count)
+        {
+            real elapsed = (real)(after.time - before.time);
+            if (isfinite(elapsed) && elapsed >= 0.0)
+            {
+                info->matvecs = (PetscInt)(after.count - before.count);
+                info->matvec_seconds = elapsed;
+            }
+        }
+    }
+#endif
 
     /*
      * A solução já está armazenada em x, pois sol

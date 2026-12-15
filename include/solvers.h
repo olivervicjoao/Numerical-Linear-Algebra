@@ -12,6 +12,9 @@ typedef struct
     int  iterations;
     int  matvecs;
     real true_residual;
+    int  full_iterations;    // Ciclos completos do BiCGSTAB
+    int  residual_restarts;  // Reinicializacoes por residuo verdadeiro
+    real matvec_seconds;    // Tempo acumulado dos produtos matriz-vetor (s)
 } SolverInfo;
 
 typedef enum

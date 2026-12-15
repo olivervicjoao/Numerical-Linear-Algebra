@@ -11,7 +11,9 @@ EXPECTED = {
 KEYS = ('matrix', 'method', 'preconditioner', 'restart')
 FIELDS = ('status', 'code', 'iterations', 'bicgstab_full_iterations', 'matvecs',
           'work_vectors', 'seconds', 'seconds_per_iteration', 'true_residual',
-          'error_inf', 'verified_residual', 'seconds_per_full_iteration', 'repetition')
+          'error_inf', 'verified_residual', 'seconds_per_full_iteration', 'repetition',
+          'residual_restarts', 'matvec_seconds', 'matvec_percentage',
+          'median_matvec_seconds', 'median_matvec_percentage')
 
 
 def main(root):

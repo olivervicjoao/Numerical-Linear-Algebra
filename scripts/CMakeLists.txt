@@ -188,6 +188,61 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(tp PRIVATE m)
 endif()
 
+
+# Independent test executables (each test has its own main()).
+set(TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tests")
+set(KRYLOV_TEST_SOURCES
+    "${SRC_DIR}/csr.c"
+    "${SRC_DIR}/vector.c"
+    "${SRC_DIR}/preconditioners.c"
+    "${SRC_DIR}/solvers.c"
+    "${SRC_DIR}/problems.c"
+)
+
+add_executable(test_matvec_timing
+    "${TEST_DIR}/test_matvec_timing.c"
+    ${KRYLOV_TEST_SOURCES}
+)
+
+add_executable(regression_krylov
+    "${TEST_DIR}/regression_krylov.c"
+    ${KRYLOV_TEST_SOURCES}
+    "${SRC_DIR}/petsc_wrapper.c"
+)
+
+add_executable(test_petsc_timing
+    "${TEST_DIR}/test_petsc_timing.c"
+    ${KRYLOV_TEST_SOURCES}
+    "${SRC_DIR}/petsc_wrapper.c"
+)
+
+foreach(_target IN ITEMS test_matvec_timing regression_krylov test_petsc_timing)
+  target_include_directories(${_target} PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+      "${SRC_DIR}"
+  )
+  target_compile_definitions(${_target} PRIVATE _POSIX_C_SOURCE=200809L)
+  target_compile_options(${_target} PRIVATE
+      -Wall -Wextra -Wpedantic
+      $<$<CONFIG:Release>:-O2>
+  )
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(${_target} PRIVATE m)
+  endif()
+endforeach()
+
+# Enable the PETSc reference comparison in the regression test.
+target_compile_definitions(regression_krylov PRIVATE REGRESSION_PETSC)
+target_link_libraries(regression_krylov PRIVATE
+    PkgConfig::PETSC
+    MPI::MPI_C
+)
+
+target_link_libraries(test_petsc_timing PRIVATE
+    PkgConfig::PETSC
+    MPI::MPI_C
+)
+
 message(STATUS "C compiler: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
 message(STATUS "PETSc version: ${PETSC_VERSION}")
 message(STATUS "LAPACK/LAPACKE/BLAS provider: ${LINALG_LIBRARIES}")

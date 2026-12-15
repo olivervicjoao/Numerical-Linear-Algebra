@@ -31,7 +31,7 @@ static void usage(void)
 {
     fprintf(stderr,
         "Usage: ./nla -output_dir <directory> [-test all|validation|model|external]\n"
-        "       [-suite core|full] [-matrix_dir <directory>] [-matrix <name>]\n"
+        "       [-suite core|full|smoke] [-matrix_dir <directory>] [-matrix <name>]\n"
         "Default: -test all -suite full -matrix_dir resources/matrix\n"
         "-matrix can only be used with -test external.\n");
 }
@@ -96,11 +96,12 @@ int main(int argc, char **argv)
     int model = strcmp(test, "model") == 0;
     int external = strcmp(test, "external") == 0;
     int full = strcmp(suite, "full") == 0;
+    int smoke = strcmp(suite, "smoke") == 0;
     size_t count = sizeof(matrices) / sizeof(matrices[0]);
 
     if (!informed || !output_dir[0] || !matrix_dir[0] ||
         !(all || validation || model || external) ||
-        !(full || strcmp(suite, "core") == 0) ||
+        !(full || smoke || strcmp(suite, "core") == 0) ||
         (selected[0] && !external))
     {
         usage();
@@ -170,9 +171,9 @@ int main(int argc, char **argv)
     // Executando os problemas modelo
     if (all || model)
     {
-        if (make_path(dir, sizeof(dir), output_dir, full ? "model/full" : "model/core"))
+        if (make_path(dir, sizeof(dir), output_dir, smoke ? "model/smoke" : (full ? "model/full" : "model/core")))
         { ierr = PETSC_ERR_ARG_WRONG; goto finish; }
-        code = test_model_problems(dir, full ? PETSC_TRUE : PETSC_FALSE);
+        code = smoke ? test_model_smoke(dir) : test_model_problems(dir, full ? PETSC_TRUE : PETSC_FALSE);
         record_result("Model experiments", code, &ierr);
     }
 

@@ -1,4 +1,35 @@
 #include "../include/solvers.h"
+#include <time.h>
+
+// Mede somente o produto matriz-vetor, sem alterar o CSR do professor.
+static void timed_matvec(const CSR *A, const real *x, real *y, SolverInfo *info)
+{
+    struct timespec start, end;
+
+    int start_status = clock_gettime(CLOCK_MONOTONIC, &start);
+    csr_matvec(A, x, y);
+    int end_status = clock_gettime(CLOCK_MONOTONIC, &end);
+
+    // O produto foi realizado, mesmo se o relogio falhar.
+    info->matvecs += 1;
+
+    if (start_status != 0 || end_status != 0)
+    {
+        info->matvec_seconds = NAN;
+        return;
+    }
+
+    real elapsed = (real)(end.tv_sec - start.tv_sec)
+                 + (real)(end.tv_nsec - start.tv_nsec) * 1e-9;
+
+    if (!isfinite(elapsed) || elapsed < 0.0)
+    {
+        info->matvec_seconds = NAN;
+        return;
+    }
+
+    info->matvec_seconds += elapsed;
+}
 
 SolverStatus cg(const CSR *A, const real *b, real *x, real tol, int max_iter, real *history, SolverInfo *info)
 {
@@ -37,6 +68,9 @@ SolverStatus cg(const CSR *A, const real *b, real *x, real tol, int max_iter, re
     info->iterations    = 0;
     info->matvecs       = 0;
     info->true_residual = NAN;
+    info->full_iterations = 0;
+    info->residual_restarts = 0;
+    info->matvec_seconds = 0.0;
 
     // Alocando vetors auxiliares
     real *r, *d, *q;
@@ -64,8 +98,7 @@ SolverStatus cg(const CSR *A, const real *b, real *x, real tol, int max_iter, re
     }
 
     // Calculando o resíduo inicial
-    csr_matvec(A, x, q);
-    info->matvecs += 1;
+    timed_matvec(A, x, q, info);
 
     vector_copy(m, b, r);
     vector_axpy(m, q, r, -1);
@@ -99,8 +132,7 @@ SolverStatus cg(const CSR *A, const real *b, real *x, real tol, int max_iter, re
             break;
         }
 
-        csr_matvec(A, d, q);
-        info->matvecs += 1;
+        timed_matvec(A, d, q, info);
 
         denominator = vector_dot(m, d, q);
 
@@ -151,8 +183,7 @@ SolverStatus cg(const CSR *A, const real *b, real *x, real tol, int max_iter, re
     }
 
     // Calcula o resíduo verdadeiro ao final
-    csr_matvec(A, x, q);
-    info->matvecs += 1;
+    timed_matvec(A, x, q, info);
 
     vector_copy(m, b, r);
     vector_axpy(m, q, r, -1);
@@ -204,6 +235,9 @@ SolverStatus pcg(const CSR *A, const real *b, real *x, real tol, int max_iter, c
     info->iterations    = 0;
     info->matvecs       = 0;
     info->true_residual = NAN;
+    info->full_iterations = 0;
+    info->residual_restarts = 0;
+    info->matvec_seconds = 0.0;
 
     // Verificando validade do pre-condicionador
     if (inv_diag != NULL)
@@ -260,8 +294,7 @@ SolverStatus pcg(const CSR *A, const real *b, real *x, real tol, int max_iter, c
     }
 
     // Calculando o resíduo inicial
-    csr_matvec(A, x, q);
-    info->matvecs += 1;
+    timed_matvec(A, x, q, info);
 
     vector_copy(m, b, r);
     vector_axpy(m, q, r, -1);
@@ -327,8 +360,7 @@ SolverStatus pcg(const CSR *A, const real *b, real *x, real tol, int max_iter, c
             break;
         }
 
-        csr_matvec(A, d, q);
-        info->matvecs += 1;
+        timed_matvec(A, d, q, info);
 
         denominator = vector_dot(m, d, q);
 
@@ -417,8 +449,7 @@ SolverStatus pcg(const CSR *A, const real *b, real *x, real tol, int max_iter, c
     }
 
     // Calcula o resíduo verdadeiro ao final
-    csr_matvec(A, x, q);
-    info->matvecs += 1;
+    timed_matvec(A, x, q, info);
 
     vector_copy(m, b, r);
     vector_axpy(m, q, r, -1);
@@ -476,6 +507,9 @@ SolverStatus bicgstab(const CSR *A, const real *b, real *x, real tol, int max_it
     info->iterations    = 0;
     info->matvecs       = 0;
     info->true_residual = NAN;
+    info->full_iterations = 0;
+    info->residual_restarts = 0;
+    info->matvec_seconds = 0.0;
 
     // Verificando validade do pre-condicionador
     if (inv_diag != NULL)
@@ -544,8 +578,7 @@ SolverStatus bicgstab(const CSR *A, const real *b, real *x, real tol, int max_it
     }
 
     // Calculando o resíduo inicial
-    csr_matvec(A, x, v);
-    info->matvecs += 1;
+    timed_matvec(A, x, v, info);
 
     vector_copy(m, b, r);
     vector_axpy(m, v, r, -1);
@@ -559,6 +592,10 @@ SolverStatus bicgstab(const CSR *A, const real *b, real *x, real tol, int max_it
     real rho, beta, rho_old, alpha, omega, denominator, residual_s;
 
     rho_old = alpha = omega = 1;
+
+    // A primeira direcao apos cada reinicializacao e p = r.
+    int first_iteration = 1;
+    int verified_current = 0;
 
     SolverStatus status;
 
@@ -590,9 +627,10 @@ SolverStatus bicgstab(const CSR *A, const real *b, real *x, real tol, int max_it
                 break;
             }
 
-            if (info->iterations == 0)
+            if (first_iteration)
             {
                 vector_copy(m, r, p);
+                first_iteration = 0;
             }
             else
             {
@@ -621,8 +659,7 @@ SolverStatus bicgstab(const CSR *A, const real *b, real *x, real tol, int max_it
             }
 
             // Primeiro produto matriz-vetor da iteração
-            csr_matvec(A, p_hat, v);
-            info->matvecs += 1;
+            timed_matvec(A, p_hat, v, info);
 
             denominator = vector_dot(m, r_hat, v);
 
@@ -658,73 +695,102 @@ SolverStatus bicgstab(const CSR *A, const real *b, real *x, real tol, int max_it
             // Verificando convergência intermediária
             if (residual_s < tol)
             {
+                // Atualizacao parcial: somente o primeiro matvec.
                 vector_axpy(m, p_hat, x, alpha);
-
-                info->iterations += 1;
-
-                history[info->iterations] = residual_s;
-
-                status = SOLVER_CONVERGED;
-
-                break;
-            }
-
-            // Aplicando o pre-condicionador ao resíduo intermediário
-            if (inv_diag == NULL)
-            {
-                vector_copy(m, s, s_hat);
+                vector_copy(m, s, r);
             }
             else
             {
-                jacobi_apply(m, inv_diag, s, s_hat);
+                // Aplicando o pre-condicionador ao resíduo intermediário
+                if (inv_diag == NULL)
+                {
+                    vector_copy(m, s, s_hat);
+                }
+                else
+                {
+                    jacobi_apply(m, inv_diag, s, s_hat);
+                }
+
+                // Segundo produto matriz-vetor da iteração
+                timed_matvec(A, s_hat, t, info);
+
+                denominator = vector_dot(m, t, t);
+
+                // Verificando breakdown do denominador de omega
+                if (denominator <= 0.0 || !isfinite(denominator))
+                {
+                    status = SOLVER_BREAKDOWN;
+                    break;
+                }
+
+                omega = vector_dot(m, t, s) / denominator;
+
+                // Verificando breakdown de omega
+                if (omega == 0.0 || !isfinite(omega))
+                {
+                    status = SOLVER_BREAKDOWN;
+                    break;
+                }
+
+                // Atualizando a solucao
+                vector_axpy(m, p_hat, x, alpha);
+                vector_axpy(m, s_hat, x, omega);
+
+                // Atualizando o resíduo
+                vector_copy(m, s, r);
+                vector_axpy(m, t, r, -omega);
+
+                // Contando somente os ciclos com os dois matvecs do metodo.
+                info->full_iterations += 1;
             }
 
-            // Segundo produto matriz-vetor da iteração
-            csr_matvec(A, s_hat, t);
-            info->matvecs += 1;
-
-            denominator = vector_dot(m, t, t);
-
-            // Verificando breakdown do denominador de omega
-            if (denominator <= 0.0 || !isfinite(denominator))
-            {
-                status = SOLVER_BREAKDOWN;
-                break;
-            }
-
-            omega = vector_dot(m, t, s) / denominator;
-
-            // Verificando breakdown de omega
-            if (omega == 0.0 || !isfinite(omega))
-            {
-                status = SOLVER_BREAKDOWN;
-                break;
-            }
-
-            // Atualizando a solucao
-            vector_axpy(m, p_hat, x, alpha);
-            vector_axpy(m, s_hat, x, omega);
-
-            // Atualizando o resíduo
-            vector_copy(m, s, r);
-            vector_axpy(m, t, r, -omega);
-
+            verified_current = 0;
             info->iterations += 1;
 
-            // Armazenando o resíduo relativo
+            // Armazenando o resíduo relativo recursivo
             history[info->iterations] = vector_norm2(m, r) / norm_b;
 
-            // Verificando validade do resíduo
             if (!isfinite(history[info->iterations]))
             {
                 status = SOLVER_BREAKDOWN;
                 break;
             }
 
-            // Verificando a convergência
+            // A convergencia recursiva precisa ser confirmada com b - A*x.
             if (history[info->iterations] < tol)
             {
-                status = SOLVER_CONVERGED;
+                timed_matvec(A, x, t, info);
+
+                vector_copy(m, b, r);
+                vector_axpy(m, t, r, -1.0);
+
+                info->true_residual = vector_norm2(m, r) / norm_b;
+                history[info->iterations] = info->true_residual;
+                verified_current = 1;
+
+                if (!isfinite(info->true_residual))
+                {
+                    status = SOLVER_BREAKDOWN;
+                    break;
+                }
+
+                if (info->true_residual < tol)
+                {
+                    status = SOLVER_CONVERGED;
+                    break;
+                }
+
+                // O residuo recursivo perdeu precisao. Reiniciando o BiCGSTAB
+                // com a aproximacao atual, sem zerar x ou o contador global.
+                if (info->iterations < max_iter)
+                {
+                    vector_copy(m, r, r_hat);
+                    rho_old = alpha = omega = 1.0;
+                    first_iteration = 1;
+                    info->residual_restarts += 1;
+                    continue;
+                }
+
                 break;
             }
 
@@ -734,20 +800,32 @@ SolverStatus bicgstab(const CSR *A, const real *b, real *x, real tol, int max_it
         } while (status == SOLVER_MAX_ITER && info->iterations < max_iter);
     }
 
-    // Calcula o resíduo verdadeiro ao final
-    csr_matvec(A, x, v);
-    info->matvecs += 1;
+    // Reutilizando o residuo verdadeiro se x ainda nao foi alterado.
+    if (!verified_current)
+    {
+        timed_matvec(A, x, v, info);
 
-    vector_copy(m, b, r);
-    vector_axpy(m, v, r, -1);
+        vector_copy(m, b, r);
+        vector_axpy(m, v, r, -1.0);
 
-    info->true_residual = vector_norm2(m, r) / norm_b;
+        info->true_residual = vector_norm2(m, r) / norm_b;
+    }
 
-    // Verificando validade do resíduo verdadeiro
+    // Garantindo que o status final seja consistente com o residuo verdadeiro.
     if (!isfinite(info->true_residual))
     {
         status = SOLVER_BREAKDOWN;
     }
+    else if (status != SOLVER_BREAKDOWN && info->true_residual < tol)
+    {
+        status = SOLVER_CONVERGED;
+    }
+    else if (status == SOLVER_CONVERGED)
+    {
+        status = SOLVER_MAX_ITER;
+    }
+
+    history[info->iterations] = info->true_residual;
 
     // liberando a memoria auxiliar
     free(r);
@@ -779,6 +857,28 @@ static real gmres_arnoldi_mgs(size_t m, size_t j, real *V, real *w, real *h)
 
         // Removendo a componente de w na direção de vi
         vector_axpy(m, vi, w, -h[i]);
+    }
+
+    // Reortogonalizacao: segunda passagem de Gram-Schmidt modificado.
+    // As novas projecoes devem ser somadas aos coeficientes de Hessenberg.
+    for (size_t i = 0; i <= j; ++i)
+    {
+        const real *vi = V + i * m;
+        real correction = vector_dot(m, vi, w);
+
+        if (!isfinite(correction))
+        {
+            return NAN;
+        }
+
+        h[i] += correction;
+
+        if (!isfinite(h[i]))
+        {
+            return NAN;
+        }
+
+        vector_axpy(m, vi, w, -correction);
     }
 
     // Calculando a norma do vetor ortogonalizado
@@ -929,6 +1029,9 @@ SolverStatus gmres(const CSR *A, const real *b, real *x, real tol, int max_iter,
     info->iterations    = 0;
     info->matvecs       = 0;
     info->true_residual = NAN;
+    info->full_iterations = 0;
+    info->residual_restarts = 0;
+    info->matvec_seconds = 0.0;
 
     // Verificando validade do pre-condicionador
     if (inv_diag != NULL)
@@ -1014,8 +1117,7 @@ SolverStatus gmres(const CSR *A, const real *b, real *x, real tol, int max_iter,
     }
 
     // Calculando o resíduo inicial
-    csr_matvec(A, x, w);
-    info->matvecs += 1;
+    timed_matvec(A, x, w, info);
 
     vector_copy(m, b, r);
     vector_axpy(m, w, r, -1);
@@ -1103,8 +1205,7 @@ SolverStatus gmres(const CSR *A, const real *b, real *x, real tol, int max_iter,
 
             // Calculando o produto matriz-vetor
             // w = A * z
-            csr_matvec(A, z, w);
-            info->matvecs += 1;
+            timed_matvec(A, z, w, info);
 
             // Processo de Arnoldi com Gram-Schmidt modificado
             real h_next = gmres_arnoldi_mgs(m, j, V, w, h);
@@ -1240,8 +1341,7 @@ SolverStatus gmres(const CSR *A, const real *b, real *x, real tol, int max_iter,
         vector_axpy(m, z, x, 1.0);
 
         // Calculando o resíduo verdadeiro ao final do ciclo
-        csr_matvec(A, x, w);
-        info->matvecs += 1;
+        timed_matvec(A, x, w, info);
 
         vector_copy(m, b, r);
         vector_axpy(m, w, r, -1);
@@ -1294,8 +1394,7 @@ SolverStatus gmres(const CSR *A, const real *b, real *x, real tol, int max_iter,
 
     if (!updated)
     {
-        csr_matvec(A, x, w);
-        info->matvecs += 1;
+        timed_matvec(A, x, w, info);
 
         vector_copy(m, b, r);
         vector_axpy(m, w, r, -1);

@@ -19,6 +19,8 @@ typedef struct
     PetscInt           iterations;
     KSPConvergedReason reason;
     real               true_residual;
+    PetscInt           matvecs;        // Chamadas de MatMult (-1 se indisponivel)
+    real               matvec_seconds; // Tempo acumulado de MatMult (s)
 } PetscSolverInfo;
 
 PetscErrorCode csr_to_petsc(const CSR *A, Mat *B);

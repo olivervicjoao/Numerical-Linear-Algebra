@@ -108,6 +108,9 @@ typedef struct
     int code;
     const char *status;
     real seconds, residual, error_inf, verified_residual;
+    int residual_restarts;
+    real matvec_seconds, matvec_percentage;
+    real median_matvec_seconds, median_matvec_percentage;
 } RunResult;
 
 /* Buscando um coeficiente de uma linha ordenada em CSR */
@@ -225,6 +228,25 @@ static int compare_time(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+/* Mediana independente: se alguma medicao estiver indisponivel, retorna NA. */
+static int compare_real(const void *a, const void *b)
+{
+    real x = *(const real *)a, y = *(const real *)b;
+    return (x > y) - (x < y);
+}
+
+static real median_metric(const RunResult *runs, int percentage)
+{
+    real values[REPETITIONS];
+    for (int i = 0; i < REPETITIONS; ++i)
+    {
+        values[i] = percentage ? runs[i].matvec_percentage : runs[i].matvec_seconds;
+        if (!isfinite(values[i])) return NAN;
+    }
+    qsort(values, REPETITIONS, sizeof(values[0]), compare_real);
+    return values[REPETITIONS / 2];
+}
+
 /* Imprimindo um numero ou NA quando nao se aplica */
 static void write_real(FILE *f, real value)
 {
@@ -256,7 +278,12 @@ static void write_run(FILE *f, const MatrixCase *matrix, const SolverCase *solve
     write_real(f, r->residual); fputc(',', f);
     write_real(f, r->error_inf); fputc(',', f);
     write_real(f, r->verified_residual); fputc(',', f);
-    write_real(f, r->full_iterations > 0 ? r->seconds / r->full_iterations : NAN); fputc('\n', f);
+    write_real(f, r->full_iterations > 0 ? r->seconds / r->full_iterations : NAN); fputc(',', f);
+    write_int(f, r->residual_restarts); fputc(',', f);
+    write_real(f, r->matvec_seconds); fputc(',', f);
+    write_real(f, r->matvec_percentage); fputc(',', f);
+    write_real(f, r->median_matvec_seconds); fputc(',', f);
+    write_real(f, r->median_matvec_percentage); fputc('\n', f);
 }
 
 /* Executando uma configuracao 5 vezes, com x_0 = 0 em todas elas.
@@ -288,7 +315,11 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
 
     if (solver->jacobi && !jacobi_ok)
     {
-        RunResult skipped = {0, -1, -1, -1, 0, "SKIPPED_JACOBI", NAN, NAN, NAN, NAN};
+        RunResult skipped = {.iterations = -1, .matvecs = -1, .full_iterations = -1,
+                             .status = "SKIPPED_JACOBI", .seconds = NAN, .residual = NAN,
+                             .error_inf = NAN, .verified_residual = NAN, .residual_restarts = -1,
+                             .matvec_seconds = NAN, .matvec_percentage = NAN,
+                             .median_matvec_seconds = NAN, .median_matvec_percentage = NAN};
         write_run(medians, matrix, solver, implementation, restart, vectors, &skipped);
         printf("%s / %s / Jacobi: skipped (invalid diagonal)\n", matrix->name, solver->name);
         return PETSC_SUCCESS;
@@ -296,10 +327,17 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
 
     RunResult result[REPETITIONS];
     PetscErrorCode failure = PETSC_SUCCESS;
-    for (int rep = 0; rep < REPETITIONS; ++rep)
+    // Uma resolucao completa de aquecimento por configuracao e implementacao.
+    // Ela nao entra nos CSVs, nos historicos nem na mediana.
+    for (int rep = -1; rep < REPETITIONS; ++rep)
     {
-        RunResult *r = &result[rep];
-        *r = (RunResult){rep + 1, -1, -1, -1, 0, "ERROR", NAN, NAN, NAN, NAN};
+        RunResult warmup;
+        RunResult *r = rep < 0 ? &warmup : &result[rep];
+        *r = (RunResult){.repetition = rep + 1, .iterations = -1, .matvecs = -1,
+                         .full_iterations = -1, .status = "ERROR", .seconds = NAN,
+                         .residual = NAN, .error_inf = NAN, .verified_residual = NAN,
+                         .residual_restarts = -1, .matvec_seconds = NAN, .matvec_percentage = NAN,
+                         .median_matvec_seconds = NAN, .median_matvec_percentage = NAN};
         vector_fill(m, x, 0.0);
         if (!petsc) vector_fill((size_t)max_iter + 1, history, NAN);
         real t0, t1;
@@ -321,6 +359,8 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
             else
             {
                 r->iterations = (int)info.iterations;
+                r->matvecs = (int)info.matvecs;
+                r->matvec_seconds = info.matvec_seconds;
                 r->code = (int)info.reason;
                 r->residual = info.true_residual;
                 r->status = info.reason > 0 ? "CONVERGED" : "PETSC_NOT_CONVERGED";
@@ -328,7 +368,7 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
         }
         else
         {
-            SolverInfo info = {0, 0, NAN};
+            SolverInfo info = {.true_residual = NAN};
             const real *M = solver->jacobi ? inv_diag : NULL;
             SolverStatus status = SOLVER_ERROR;
 
@@ -353,27 +393,37 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
             {
                 r->iterations = info.iterations;
                 r->matvecs = info.matvecs;
+                r->matvec_seconds = info.matvec_seconds;
                 r->residual = info.true_residual;
-                /* A convencao do professor conta apenas os ciclos completos
-                 * do BiCGSTAB. A nossa conta tambem a ultima etapa parcial.
-                 * A formula abaixo vale para saidas normais, nao breakdown. */
-                if (solver->method == PETSC_SOLVER_BICGSTAB &&
-                    (status == SOLVER_CONVERGED || status == SOLVER_MAX_ITER) &&
-                    info.matvecs >= 2)
-                    r->full_iterations = (info.matvecs - 2) / 2;
+                // Matvecs extras de verificacao nao contam como ciclos completos.
+                if (solver->method == PETSC_SOLVER_BICGSTAB)
+                {
+                    r->full_iterations = info.full_iterations;
+                    r->residual_restarts = info.residual_restarts;
+                }
 
-                if (info.iterations >= 0 && info.iterations <= max_iter)
+                if (info.iterations < 0 || info.iterations > max_iter)
+                    failure = PETSC_ERR_PLIB;
+                else if (rep >= 0)
                     for (int k = 0; k <= info.iterations; ++k)
                     {
                         fprintf(histories, "%s,%s,%s,%d,%d,", matrix->name, solver->name,
                                 solver->jacobi ? "Jacobi" : "Identity", rep + 1, k);
                         write_real(histories, history[k]); fputc('\n', histories);
                     }
-                else failure = PETSC_ERR_PLIB;
             }
         }
 
+        if (rep < 0)
+        {
+            if (failure != PETSC_SUCCESS) return failure;
+            continue;
+        }
+
         r->seconds = t1 - t0;
+        if (isfinite(r->matvec_seconds) && r->matvec_seconds >= 0.0 &&
+            r->seconds > 0.0 && r->matvec_seconds <= r->seconds)
+            r->matvec_percentage = 100.0 * (r->matvec_seconds / r->seconds);
         r->error_inf = solution_error(m, x);
 
         // Recalculando o residuo fora da medicao de tempo e dos matvecs do solver
@@ -401,7 +451,10 @@ static PetscErrorCode run_case(const CSR *A, const MatrixCase *matrix,
     /* Selecionando a execucao cujo tempo e a mediana das cinco repeticoes.
      * Os outros campos desta linha pertencem a essa mesma execucao. */
     qsort(result, REPETITIONS, sizeof(result[0]), compare_time);
-    write_run(medians, matrix, solver, implementation, restart, vectors, &result[REPETITIONS / 2]);
+    RunResult median = result[REPETITIONS / 2];
+    median.median_matvec_seconds = median_metric(result, 0);
+    median.median_matvec_percentage = median_metric(result, 1);
+    write_run(medians, matrix, solver, implementation, restart, vectors, &median);
     return fflush(medians) == 0 ? PETSC_SUCCESS : PETSC_ERR_FILE_WRITE;
 }
 
@@ -539,7 +592,7 @@ static PetscErrorCode test_matrix_list(const MatrixCase *matrices, size_t count,
     }
 
     fputs("matrix,m,n,nnz,nnz_per_row,symmetric,spd_declared,missing_diagonal,zero_diagonal,nonpositive_diagonal,jacobi_ok,diag_min,diag_max,norm_b,jacobi_build_seconds,explicit_zeros,numerical_nnz\n", metadata);
-    const char *header = "matrix,implementation,method,preconditioner,restart,repetition,status,code,iterations,bicgstab_full_iterations,matvecs,work_vectors,seconds,seconds_per_iteration,true_residual,error_inf,verified_residual,seconds_per_full_iteration\n";
+    const char *header = "matrix,implementation,method,preconditioner,restart,repetition,status,code,iterations,bicgstab_full_iterations,matvecs,work_vectors,seconds,seconds_per_iteration,true_residual,error_inf,verified_residual,seconds_per_full_iteration,residual_restarts,matvec_seconds,matvec_percentage,median_matvec_seconds,median_matvec_percentage\n";
     fputs(header, runs); fputs(header, medians);
     fputs("matrix,method,preconditioner,repetition,iteration,relative_residual\n", histories);
 
@@ -550,7 +603,12 @@ static PetscErrorCode test_matrix_list(const MatrixCase *matrices, size_t count,
             "tol=1e-8; max_iter=20000; restart=30; repetitions=%d\n"
             "b=A*ones; x0=0; serial; CLOCK_MONOTONIC\n"
             "Timings: full solver calls; own Jacobi setup separate; PETSc setup included.\n"
-            "PETSc internal MatMult counts, memory and residual history: not instrumented.\n"
+            "One unrecorded full warmup per applicable configuration and implementation.\n"
+            "Own: CLOCK_MONOTONIC around csr_matvec; PETSc: MatMult profiling delta.\n"
+            "Matvecs include solver residual checks, exclude independent verification.\n"
+            "Percentage = 100 * matvec_seconds / seconds (NA if invalid/unavailable).\n"
+            "PETSc internal work vectors, residual history, full BiCGSTAB cycles and residual restarts: NA.\n"
+            "Independent medians of matvec seconds and percentages in median rows only.\n"
             "Median rows select the run with median elapsed time.\n"
             "Non-convergence is recorded, not treated as an execution failure.\n"
             "Do not enable PETSc monitors or override solver options for benchmark runs.\n",
