@@ -1,0 +1,35 @@
+
+>>> ./build-o3/test_eigenvalues
+Error: invalid vector or allocation failure!
+Error: invalid eigenvalue parameters!
+power positive: OK
+power negative: OK
+power exact initial: OK
+power limit: OK
+power zero vector: OK
+power invalid tolerance: OK
+power zero matrix: OK
+power zero Rayleigh without convergence: OK
+inverse CG sigma zero: OK
+inverse GMRES indefinite shift: OK
+inverse inner failure: OK
+inverse outer limit: OK
+inverse invalid tau: OK
+inverse missing diagonal: OK
+Lanczos largest: OK
+Lanczos smallest: OK
+Lanczos limit: OK
+Lanczos invariant subspace: OK
+Lanczos exact eigenvector: OK
+Lanczos zero vector: OK
+Lanczos invalid nev: OK
+Poisson power: OK
+Poisson inverse: OK
+Poisson Lanczos min: OK
+Poisson Lanczos max: OK
+Poisson symmetric Jacobi scaling: OK
+
+Eigenvalues: 26/26 passed
+real 0.25
+user 0.01
+sys 0.00

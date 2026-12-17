@@ -1,0 +1,9 @@
+matrix,type,rows,cols,csr_stored_entries,explicit_zeros,numerical_nnz,numerically_symmetric,missing_diagonal,zero_diagonal,negative_diagonal
+Pres_Poisson,SPD,14822,14822,715804,0,715804,1,0,0,0
+apache1,SPD,80800,80800,542184,0,542184,1,0,0,0
+apache2,SPD,715176,715176,4817870,0,4817870,1,0,0,0
+boneS01,SPD,127224,127224,6715152,1198550,5516602,1,0,0,0
+epb1,NSPD,14734,14734,95053,0,95053,0,0,0,0
+epb2,NSPD,25228,25228,175027,0,175027,0,0,0,0
+epb3,NSPD,84617,84617,463625,0,463625,0,0,0,0
+scircuit,NSPD,170998,170998,958936,0,958936,0,84,0,0

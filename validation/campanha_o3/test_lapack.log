@@ -1,0 +1,11 @@
+
+>>> ./build-o3/test_lapack
+dstev: OK | error=1.110223024625e-16 | residual=4.161856176054e-16 | orthogonality=6.661338147751e-16
+dsyevd N=4: OK | lambda_min=1.909830056251e+01 | lambda_max=1.809016994375e+02 | max_error=1.127889076648e-15 | max_residual=3.088262820358e-15 | orthogonality=1.332267629550e-15 | seconds=0.001172000
+dsyevd N=32: OK | lambda_min=1.972430527164e+01 | lambda_max=8.692275694728e+03 | max_error=2.814948228462e-14 | max_residual=6.791480305833e-13 | orthogonality=4.218847493576e-15 | seconds=0.144064000
+Lanczos vs dsyevd: OK | max_error=3.962907025006e-16
+
+LAPACK: 4/4 passed
+real 0.39
+user 0.16
+sys 0.00

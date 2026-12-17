@@ -1,0 +1,34 @@
+\documentclass[tikz,border=3pt]{standalone}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm, font=\small,
+  every node/.style={inner sep=1pt},
+  link/.style={draw=black!65,line width=.5pt},
+  pt/.style={circle,draw=black!80,fill=white,inner sep=0pt,minimum size=4.7pt},
+  centerpt/.style={pt,fill=black!80}]
+\foreach \shift/\west/\east/\north/\south/\labeltext in {
+  0/{-1}/{-1}/{-1}/{-1}/{(a) Poisson},
+  6.4/{-1-\alpha}/{-1+\alpha}/{-1+\alpha}/{-1-\alpha}/{(b) Convecção-difusão}}
+{
+ \begin{scope}[xshift=\shift cm]
+  \draw[link] (-1.38,0)--(1.38,0) (0,-1.1)--(0,1.1);
+  \node[centerpt] at (0,0) {};
+  \foreach \x/\y in {-1.38/0,1.38/0,0/1.1,0/-1.1}{\node[pt] at (\x,\y) {};}
+  \node[above right=2pt] at (0,0) {$4$};
+  \node[below right=2pt] at (0,0) {\scriptsize $k$};
+  \node[above=4pt] at (-1.38,0) {$\west$};
+  \node[below=4pt] at (-1.38,0) {\scriptsize $k-1$};
+  \node[above=4pt] at (1.38,0) {$\east$};
+  \node[below=4pt] at (1.38,0) {\scriptsize $k+1$};
+  \node[right=5pt] at (0,1.1) {$\north$};
+  \node[left=5pt] at (0,1.1) {\scriptsize $k+N$};
+  \node[right=5pt] at (0,-1.1) {$\south$};
+  \node[left=5pt] at (0,-1.1) {\scriptsize $k-N$};
+  \node at (0,-1.68) {\labeltext};
+ \end{scope}
+}
+\node at (3.2,1.65) {$\text{Fator comum: }h^{-2},\qquad \alpha=\gamma h/2$};
+\end{tikzpicture}
+\end{document}

@@ -1,158 +1,137 @@
-# Álgebra Linear Computacional — Métodos diretos e LAPACKE
+# Numerical Linear Algebra — Trabalho Prático 2
 
-Implementações em **C++17** desenvolvidas para o Trabalho Prático 1 de Álgebra Linear Computacional do Programa de Pós-Graduação em Modelagem Computacional da UFJF (2026). O projeto compara LU, Cholesky e Thomas próprios com rotinas equivalentes da **LAPACKE**, e investiga a redução de largura de banda por **Reverse Cuthill–McKee (RCM)**.
+**Álgebra Linear Computacional — UFJF**
+**Autor:** João Víctor Costa de Oliveira
 
-## 1. Métodos implementados
+Implementação em C17 de métodos iterativos para sistemas lineares esparsos e problemas de autovalores. O módulo CSR tem origem no material fornecido pelo professor. PETSc e LAPACK são utilizados como referências de validação e comparação; os algoritmos iterativos são implementações próprias. A comparação opcional com SLEPc e os pré-condicionadores ILU/IC não integram a campanha.
 
-| Estrutura | Implementação própria | Referência LAPACKE |
-|---|---|---|
-| Matriz densa | LU com pivoteamento parcial | `dgetrf` + `dgetrs` |
-| Matriz densa SPD | Cholesky | `dpotrf` + `dpotrs` |
-| Matriz em banda | LU **sem** pivoteamento | `dgbtrf` + `dgbtrs` |
-| Matriz em banda SPD | Cholesky em banda | `dpbtrf` + `dpbtrs` |
-| Tridiagonal | Thomas (três vetores) | `dgtsv` |
+## Estrutura
 
-A matriz pode ser representada de modo denso ou por **armazenamento compacto em banda**, ambos em ordem por colunas (*column-major*). As fatorações próprias usam laços explícitos e separam a etapa de fatoração da resolução; Thomas também mantém as etapas separadas. A ordenação RCM é uma implementação própria baseada em listas de adjacência e BFS. As implementações de LU em banda e Thomas **não têm pivoteamento** e podem falhar em matrizes inadequadas.
-
-## 2. Dependências e compilação
-
-- Compilador C++ com suporte a **C++17**, `make` e Bash;
-- **LAPACKE** e **OpenBLAS** (com cabeçalhos e bibliotecas para ligação);
-- Python 3 com **NumPy, SciPy e Matplotlib** para validações e gráficos; para a geração das figuras reproduzidas no relatório, são necessários esses pacotes.
-
-Na raiz deste repositório (o Makefile está em `scripts/`, não na raiz):
-
-```bash
-make -f scripts/Makefile clean all
-./nla --help
-```
-
-Por padrão, a compilação usa `-O3 -std=c++17`, inclui `include/` e liga `-llapacke -lopenblas -lm`. No cluster usado nos experimentos finais, a OpenBLAS disponibilizava também a interface LAPACKE; foi utilizado:
-
-```bash
-module load openblas/0.3.21
-export OPENBLAS_ROOT=/opt/ohpc/pub/libs/gnu13/openblas/0.3.21
-make -f scripts/Makefile clean all \
-  INC="-I./include -I${OPENBLAS_ROOT}/include" \
-  LDLIBS="-L${OPENBLAS_ROOT}/lib -Wl,-rpath,${OPENBLAS_ROOT}/lib -lopenblas -lm"
-```
-
-O caminho de instalação do módulo é **específico do cluster**; em outra máquina, adapte `OPENBLAS_ROOT` e as bibliotecas disponíveis. Para realizar uma comparação **serial**:
-
-```bash
-export OPENBLAS_NUM_THREADS=1
-export OMP_NUM_THREADS=1
-export MKL_NUM_THREADS=1
-export BLIS_NUM_THREADS=1
-```
-
-## 3. Obter as matrizes (não incluídas no repositório)
-
-Os arquivos `.mtx` são disponibilizados pelo **NIST Matrix Market**, coleção Harwell–Boeing. Baixe o arquivo *Compressed MatrixMarket format* em cada página, descompacte-o e organize-o assim:
-
-| Matriz | Origem | Pasta esperada | Página de download |
-|---|---|---|---|
-| `bcsstk11.mtx` | Rigidez de vagão de minério (SPD) | `matrix/SPD/` | <https://math.nist.gov/MatrixMarket/data/Harwell-Boeing/bcsstruc1/bcsstk11.html> |
-| `bcsstk14.mtx` | Cobertura do Omni Coliseum (SPD) | `matrix/SPD/` | <https://math.nist.gov/MatrixMarket/data/Harwell-Boeing/bcsstruc2/bcsstk14.html> |
-| `sherman4.mtx` | Reservatório de petróleo, IMPES com barreiras | `matrix/NS/` | <https://math.nist.gov/MatrixMarket/data/Harwell-Boeing/sherman/sherman4.html> |
-| `orsreg_1.mtx` | Reservatório de petróleo, grade 21×21×5 | `matrix/NS/` | <https://math.nist.gov/MatrixMarket/data/Harwell-Boeing/oilgen/orsreg_1.html> |
-
-Exemplo de preparação da estrutura, depois de obter os quatro arquivos `.mtx.gz`:
-
-```bash
-mkdir -p matrix/SPD matrix/NS
-# Descompacte bcsstk11.mtx.gz e bcsstk14.mtx.gz em matrix/SPD/
-# Descompacte sherman4.mtx.gz e orsreg_1.mtx.gz em matrix/NS/
-```
-
-O programa **não usa os vetores do lado direito dos problemas físicos originais**: constrói uma solução exata `x* = (1,...,1)^T` e define `b = A x*`, permitindo calcular erros. Para repetir a exploração opcional de 19 matrizes, obtenha também os arquivos adicionais listados em `scripts/run_experimentos_finais.bash` nas pastas `matrix/SPD/` e `matrix/NS/`. Nenhuma matriz de terceiros é redistribuída no ZIP.
-
-## 4. Reproduzir os experimentos do relatório
-
-A campanha final no cluster foi executada em **um processo serial**, no nó `compute-0-0` (AMD Opteron 6272, Rocky Linux 9.6, GCC 13.2.0, OpenBLAS 0.3.21), com um nó reservado pelo OpenPBS usando `place=exclhost`. As medições usam `std::chrono::steady_clock` e são resumidas por **medianas**.
-
-### Execução completa
-
-```bash
-bash scripts/run_experimentos_finais.bash
-```
-
-O comando roda: Thomas para `n=1000,10000,100000,1000000` (**20 repetições**); LU/Cholesky densas para `n=250,500,1000,2000,4000` (**5 repetições**); e as quatro matrizes reais (**20 repetições** cada). O script prepara os gráficos básicos, valida os CSVs e registra o ambiente. A execução integral inclui casos de fatoração densa e pode exigir várias horas no hardware de referência.
-
-Para rodar apenas partes, sem repetir o resto:
-
-```bash
-bash scripts/run_experimentos_finais.bash --only-thomas
-bash scripts/run_experimentos_finais.bash --only-dense
-bash scripts/run_experimentos_finais.bash --only-selected
-# Opcional: campanha exploratória com as 19 matrizes (requer seus .mtx)
-bash scripts/run_experimentos_finais.bash --only-nist
-```
-
-### Execução isolada do executável
-
-```bash
-./nla --matrix matrix/SPD/bcsstk11.mtx --output tests/exemplo_bcsstk11 --repeats 20 --spy
-./nla --thomas-scale 1000000 --output tests/exemplo_thomas --repeats 20
-./nla --dense-scale 1000 --output tests/exemplo_denso --repeats 5
-```
-
-O argumento `--spy` chama a rotina de visualização, que requer SciPy e Matplotlib. O script `scripts/spy_plot.py` lê arquivos Matrix Market por meio de `scipy.io.mmread` sem usar o argumento `spmatrix`, para compatibilidade com diferentes versões do SciPy.
-
-## 5. Arquivos e correspondência com as tabelas do relatório
-
-| Parte / tabela | Saída principal |
+| Caminho | Conteúdo |
 |---|---|
-| Caracterização (dimensão, nnz, densidade, bandas, condição) | `tests/nist_final_20/all_matrix_metadata.csv` |
-| Tempos por método e erros das matrizes reais | `tests/nist_final_20/all_summary.csv` |
-| Efeito de RCM: densa versus banda reordenada | `tests/nist_final_20/all_part3_3.csv` e `all_part3_comparison.csv` |
-| Construção do grafo, ordenação, exportação, leitura | `tests/nist_final_20/all_preprocessing.csv` e `all_preprocessing_raw.csv` |
-| Escalabilidade de Thomas | `tests/thomas_scaling/all_summary.csv`, `scaling_slopes.csv` |
-| Escalabilidade LU e Cholesky | `tests/dense_scaling/all_summary.csv`, `scaling_slopes.csv` |
-| LU/Cholesky em `n=4000` | `tests/dense_scaling/dense_scale_4000/summary.csv` |
-| Repetições individuais e medidas de dispersão | `all_raw.csv`, `timing_variability.csv` em cada grupo |
+| `src/`, `include/`, `main.c` | CSR, operações vetoriais, problemas modelo, resolvedores e interface de execução |
+| `tests/` | Testes de regressão, instrumentação, validação espectral e experimentos de autovalores |
+| `scripts/` | CMake, validação, campanhas e consolidação de CSVs |
+| `resources/matrix/` | Inventário e instruções de download das matrizes externas |
+| `validation/` | Evidências selecionadas da validação original e complementar |
+| `relatorio/` | Scripts de reprodução de tabelas e figuras, dependências e material suplementar |
+| `verificar_ambiente.sh` | Conferência complementar de LAPACK e PETSc no macOS |
 
-Em `all_summary.csv`, o campo `variant` diferencia matrizes `original` e `rcm`; `method` distingue implementações próprias e LAPACKE. Os resultados das 19 matrizes exploratórias, quando executados com `--only-nist`, são gravados em `tests/nist_repeticao_5/`, **não** em `tests/nist_final_20/`. Os exemplos exploratórios de estabilidade citados no texto foram obtidos em uma campanha anterior, não repetida pelo comando padrão.
+## Métodos implementados
 
-Os CSVs trazem `factor_s`, `solve_s`, `total_s`, `factor_gflops`, `forward_error_inf`, `backward_error_inf`, `kappa1_est`, `kappa_u` e `lu_growth`. `factor_gflops` é calculado a partir de contagens **teóricas**, não de contadores de hardware. Em `dgtsv`, usa-se o tempo **total** (não há fatoração/resolução separadas na chamada). A estimativa de pré-processamento RCM inclui exportação e nova leitura e não é o tempo isolado da heurística.
+- GC e GC pré-condicionado; GMRES reiniciado, com duas passagens de Gram–Schmidt modificado; BiCGSTAB com recorrência curta.
+- Pré-condicionamento identidade ou Jacobi, à direita no GMRES e BiCGSTAB; GC pré-condicionado para operadores SPD.
+- Potência normalizada, potência inversa com deslocamento (GC ou GMRES próprios na resolução interna), Lanczos com reortogonalização completa em duas passagens de MGS. LAPACK `dstev` resolve o problema tridiagonal projetado; `dsyevd` fornece a referência densa.
+- Comparação com PETSc KSP (`KSPCG`, `KSPBCGS`, `KSPGMRES`) e com o espectro analítico de Poisson.
 
-## 6. Reproduzir as figuras em português
+## Dependências e compilação
 
-Instale NumPy, SciPy e Matplotlib em seu ambiente Python e execute, depois dos experimentos:
+CMake >= 3.18, compilador C17 (Apple Clang no macOS, GCC no Linux), pkg-config, PETSc >= 3.19 com escalares `double` reais e índices `int`, MPI compatível e BLAS/LAPACK/LAPACKE LP64. Recomenda-se PETSc 3.26.1, versão efetivamente usada na campanha. No macOS o CMake procura OpenBLAS via Homebrew; no Linux procura `lapacke`, `lapack` e `blas` via pkg-config. Python 3 é necessário para os scripts de consolidação. A configuração abaixo reproduz as flags da campanha, sem `-ffast-math`.
 
-```bash
-python3 -m pip install numpy scipy matplotlib
-python3 scripts/gerar_figuras_relatorio_ptbr.py --root . --output figuras_lista_1
+```sh
+cmake -S scripts -B build-o3 -DCMAKE_BUILD_TYPE=Release -DTP_RELEASE_OPT=-O3 -DUSE_SLEPC=OFF
+cmake --build build-o3 -j
 ```
 
-O script grava os cinco PDFs **com os mesmos nomes esperados pelo LaTeX do relatório**:
+Os executáveis são gerados em `build-o3/`. Executar os comandos deste README a partir da raiz do repositório. O build padrão sem `TP_RELEASE_OPT` usa `-O2`; não combinar resultados de otimizações distintas.
 
-- `escalabilidade_thomas_cluster.pdf`;
-- `escalabilidade_lu_cholesky_cluster.pdf`;
-- `desempenho_fatoracoes_densas_ptbr.pdf`;
-- `rcm_estruturais_ptbr.pdf`;
-- `rcm_reservatorios_ptbr.pdf`.
+## Matrizes externas
 
-Também gera PNGs para inspeção. Para as figuras RCM são necessários os quatro arquivos `.mtx` originais nas pastas acima e os `matrix_rcm.mtx` produzidos pela campanha final. Para reproduzir a tabela do relatório, use os CSVs indicados na seção 5. O script imprime mensagens claras quando algum arquivo necessário não estiver disponível.
+Consultar [resources/matrix/README.md](resources/matrix/README.md) e [inventory.csv](resources/matrix/inventory.csv) para os oito nomes, links de download da SuiteSparse e caminhos exatos. As matrizes **não são distribuídas** no repositório ou no ZIP de código. Os problemas modelo são gerados diretamente em CSR. Pres_Poisson é a matriz externa escolhida para a investigação espectral; a campanha linear usa todas as oito matrizes.
 
-Os scripts existentes `scripts/plot_results.py` e `scripts/spy_plot.py` continuam disponíveis para as visualizações de diagnóstico geradas durante os benchmarks. O novo script gera a versão **padronizada em português** para o relatório.
+## Validação rápida
 
-## 7. Validação e observações
+Sem matrizes externas, após compilar:
 
-```bash
-python3 scripts/validate_benchmarks.py tests/thomas_scaling tests/dense_scaling tests/nist_final_20
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GOTO_NUM_THREADS=1 OMP_DYNAMIC=FALSE
+./build-o3/test_matvec_timing
+./build-o3/test_petsc_timing
+./build-o3/test_eigenvalues
+./build-o3/test_lapack
+./build-o3/nla -test validation -output_dir results/validacao_rapida
+./build-o3/experiment_eigenvalues results/espectral_smoke smoke
+./build-o3/nla -test model -suite smoke -output_dir results/modelo_smoke
 ```
 
-O critério de correção utiliza uma solução conhecida e registra erros **direto e de retroação**. Problemas mal condicionados podem produzir erros diretos elevados mesmo com resíduos pequenos. O reordenamento RCM não garante redução de banda: no conjunto final, por exemplo, a banda de `bcsstk14` aumentou. As matrizes reais têm origens e escalas diferentes; extrapolações de tempos para outros computadores dependem da configuração de BLAS, CPU, memória e compilador.
+A regressão `./build-o3/regression_krylov` requer Pres_Poisson e apache1 nos caminhos indicados no inventário. A validação pequena registra 17 testes CSR/MatVec, 22 comparações KSP e 10 testes de parâmetros inválidos. A opção `-ksp_view` deve ser usada na validação, não nos benchmarks. No macOS, com o build disponível, `bash verificar_ambiente.sh` registra a versão LAPACK e a configuração efetiva de KSP em um novo diretório `results/verificacao_relatorio.*`.
 
-## 8. Estrutura do projeto
+A verificação independente de todos os coeficientes dos estênceis para N=4 pode ser repetida com:
 
-```text
-include/            Cabeçalhos das classes, métodos e experimentos
-src/                Implementações em C++
-scripts/            Makefile, execução, validação e geração de gráficos
-main.cc             Interface de linha de comando
-README.md           Este guia
+```sh
+cc -std=c17 -O3 -Iinclude validation/estencil/verificar_estencil.c src/problems.c src/csr.c src/vector.c -lm -o /tmp/tp2_estencil
+/tmp/tp2_estencil
 ```
 
-Referências para teoria e análise: Golub & Van Loan, *Matrix Computations* (2013); Saad, *Iterative Methods for Sparse Linear Systems* (2003); Trefethen & Bau, *Numerical Linear Algebra* (1997).
+## Reprodução integral dos experimentos
+
+Com as oito matrizes instaladas, executar em um diretório de trabalho sem resultados anteriores com os mesmos nomes:
+
+```sh
+bash scripts/validate_o3.sh
+bash scripts/probe_o3.sh 4096
+bash scripts/run_final_o3.sh
+```
+
+No macOS, a última linha pode ser substituída por `caffeinate -dis /usr/bin/time -p bash scripts/run_final_o3.sh`. Não é necessário executar o comando de compilação separadamente quando se usa `validate_o3.sh`, que também configura e compila. A validação exige Pres_Poisson e apache1; o probe determina a viabilidade do limite de 4096 vetores para o menor extremo de Pres_Poisson. A execução final verifica as flags, os hashes do build e dos arquivos de código e a identidade da matriz do probe. Os scripts recusam reutilizar diretórios existentes: preservar os resultados originais, sem apagar ou editar os arquivos de controle. Uma nova máquina exige nova validação e novo probe, não a reutilização de `PASS.json` do MacBook original.
+
+A execução integral cria `results/validation_o3`, `results/eigenvalues/probe_o3_4096`, `results/eigenvalues/campanha_final_o3` e `results/campanha_final_o3`. A campanha espectral é executada primeiro. A campanha original exigiu aproximadamente 7 h 07 min; o tempo em outros computadores pode diferir substancialmente. Para executar apenas uma etapa, com validação e probe já realizados:
+
+```sh
+bash scripts/run_final_o3.sh results/eigenvalues/probe_o3_4096 spectral
+# ou, em outra invocação:
+bash scripts/run_final_o3.sh results/eigenvalues/probe_o3_4096 krylov
+```
+
+A interface `nla` permite também `-test validation|model|external|all`, `-suite core|full|smoke`, `-matrix <nome>` (somente external), `-matrix_dir <caminho>` e `-output_dir <diretorio>`. O modo smoke limita somente os problemas modelo; `-test all -suite smoke` ainda executa todas as matrizes externas. Evitar monitores e alterações de opções KSP durante a medição. Os programas executados diretamente podem sobrescrever CSVs; usar diretórios distintos. Os scripts da campanha já executam `compare_model.py`, `compare_external.py`, `compare_eigenvalues.py` e o verificador espectral.
+
+## Protocolo experimental e resultados
+
+Ambiente original: Apple M5 (10 núcleos), 16 GiB, ARM64; macOS 27.3; AppleClang 21.0.0.21000503; PETSc 3.26.1, Open MPI 5.0.11, OpenBLAS 0.3.34 e LAPACK 3.12.0 (consulta `ilaver`). A execução utiliza um processo e threads BLAS/OpenMP limitadas a uma. Cinco repetições cronometradas e um aquecimento descartado por configuração; utiliza-se a mediana dos tempos. Os registros em `validation/` permitem conferir as versões, a configuração KSP e os hashes da campanha.
+
+- Sistemas modelo: `b=1`, `x0=0`; externas: `b=A*1`, `x0=0`. Tolerância relativa `1e-8` e limite 20000. O resíduo verdadeiro é verificado independentemente ao final. Jacobi não é aplicável em scircuit devido às 84 posições diagonais ausentes; zeros explícitos de boneS01 são preservados.
+- O GMRES confirma o resíduo ao fim de cada ciclo; BiCGSTAB confirma candidatos à convergência e reinicia se necessário. Trata-se de uma diferença deliberada em relação ao protocolo literal de parada sem produtos adicionais; os matvecs e tempos associados são contabilizados. PETSc usa MGS sem impor a segunda passagem da implementação própria.
+- O tempo de matvec é instrumentado no CSR próprio e obtido pelo delta do evento `MatMult` no PETSc. O preparo do Jacobi próprio é medido separadamente; o do PETSc integra sua chamada. A verificação independente posterior do resíduo não integra o tempo do resolvedor. A instrumentação afeta especialmente ensaios muito curtos.
+- `iterations` mantém a contagem nativa; `bicgstab_full_iterations` registra ciclos completos próprios. `residual_restarts` conta reinicializações. Históricos próprios podem conter resíduos recursivos, estimados ou recalculados nos pontos de confirmação. Ciclos completos, históricos e vetores auxiliares internos do PETSc não são inferidos quando indisponíveis.
+- Autovalores: resíduo relativo de autopar inferior a `1e-8`; semente fixa 123456789; potência inversa com deslocamento nulo na campanha. Limite geral da base Lanczos 1024, ampliado a 4096 para o extremo inferior de Pres_Poisson original. O escalonamento SPD usa D^(-1/2) A D^(-1/2). Um vetor inicial não recupera todas as multiplicidades.
+
+| Campanha | Execuções | Convergentes | Outros estados |
+|---|---:|---:|---|
+| Krylov próprio | 640 | 590 | 50 limites |
+| PETSc | 640 | 560 | 50 não convergências, 30 falhas na verificação residual |
+| Espectral | 165 | 145 | 20 limites esperados no estudo da tolerância interna |
+
+Não convergência é um resultado experimental e não equivale automaticamente a erro de infraestrutura. Os arquivos `*_runs.csv`, `*_medians.csv`, `*_history.csv`, `*_matrices.csv` e `spectral_pairs.csv` preservam os dados individuais. `median_matvec_seconds` e `median_matvec_percentage` são medianas independentes; as demais métricas das tabelas correspondem à repetição de tempo mediano.
+
+## Reprodução das tabelas e figuras do relatório
+
+O relatório PDF é entregue separadamente. Os dados originais encontram-se na pasta `results/` quando fornecida no pacote de entrega, ou podem ser extraídos do backup `campanha_final_o3_resultados.zip` ou regenerados pelo protocolo acima. Não é necessário repetir os ensaios para produzir gráficos. O arquivo `results/` não integra o histórico Git. Para a reprodução gráfica, instalar Python 3.12 e as dependências registradas em `relatorio/requirements.txt`:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r relatorio/requirements.txt
+python relatorio/gerar_tabelas.py --results results --output relatorio/reproduzido/tabelas
+python relatorio/gerar_figuras.py --results results --matrices resources/matrix --output relatorio/reproduzido/figuras
+```
+
+O script de figuras requer as oito matrizes para os padrões de esparsidade. A Figura 1 (estênceis) possui fonte TikZ e PDF em `relatorio/figuras/00_estenceis.*`; para recompilar, usar `(cd relatorio/figuras && pdflatex 00_estenceis.tex)` com TikZ instalado. A figura suplementar de tolerância interna e os CSVs completos também acompanham o código. A tabela de caracterização dos modelos utiliza m=N², nnz=5N²−4N e diagonal 4(N+1)²; a tabela de ambiente usa os registros de validação. O mapeamento das demais tabelas e figuras é o seguinte:
+
+| Elemento do relatório | Fonte/saída |
+|---|---|
+| Tabelas I e III | Fórmulas do modelo; `validation/campanha_o3/environment.txt` e verificação complementar |
+| Tabela II | `matrizes.tex` |
+| Tabelas IV–V | `poisson.tex`, `cd.tex` |
+| Tabela VI | `crescimento_completo.csv` (ciclos completos próprios do BiCGSTAB) |
+| Tabela VII | `restart.tex` |
+| Tabela VIII | `krylov_completo.csv`, casos PETSc `RESIDUAL_CHECK_FAILED` e respectivas configurações próprias |
+| Tabelas IX–X | `spd.tex`, `nspd.tex` |
+| Tabelas XI–XVII | `e1.tex`, `e1_values.tex`, `e2.tex`, `e3.tex`, `e3_values.tex`, `p8.tex`, `p8_values.tex` |
+| Figuras 2–5 | `01_esparsidade.pdf`, `02_convergencia_modelos.pdf`, `03_crescimento_iteracoes.pdf`, `04_convergencia_externas.pdf` |
+| Figura suplementar | `05_tolerancia_interna.pdf` |
+
+As tabelas foram arredondadas apenas para apresentação; os CSVs preservam a precisão original. Os gráficos de crescimento e os ajustes próprios do BiCGSTAB usam ciclos completos, enquanto os históricos exibem os índices registrados pelo resolvedor.
+
+## Rastreabilidade e versionamento
+
+`validation/campanha_o3/PASS.json` preserva o manifesto original do build e das fontes; os binários e os caminhos absolutos referem-se à máquina original, não a uma nova compilação. `validation/verificacao_relatorio.UZAOMO/` preserva a saída complementar `-ksp_view`, a consulta LAPACK e os CSVs da validação. `validation/estencil/` contém a verificação independente do estêncil. A versão de entrega não distribui matrizes externas, caches de editor, builds, arquivos temporários ou campanhas preliminares. Os dados brutos definitivos podem acompanhar o ZIP de entrega como evidência suplementar, separados do conteúdo versionado. Não substituir os resultados originais por dados de outra campanha.

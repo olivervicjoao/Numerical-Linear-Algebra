@@ -1,0 +1,11 @@
+test,expected_error,received_error,passed
+csr_null_matrix,85,85,1
+csr_null_output,85,85,1
+csr_invalid_dimension,63,63,1
+solve_null_matrix,85,85,1
+solve_null_info,85,85,1
+solve_invalid_dimension,62,62,1
+solve_invalid_tol,63,63,1
+solve_invalid_max_iter,63,63,1
+solve_invalid_restart,63,63,1
+solve_invalid_method,62,62,1

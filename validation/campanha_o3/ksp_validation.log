@@ -1,0 +1,122 @@
+
+>>> ./build-o3/nla -test validation -output_dir results/validation_o3
+
+========================================
+       CSR / PETSc - MATVEC
+========================================
+CSR/PETSc poisson              N=1    OK
+CSR/PETSc poisson              N=2    OK
+CSR/PETSc poisson              N=4    OK
+CSR/PETSc poisson              N=8    OK
+CSR/PETSc poisson              N=32   OK
+CSR/PETSc poisson              N=64   OK
+CSR/PETSc poisson              N=128  OK
+CSR/PETSc poisson              N=256  OK
+CSR/PETSc convection_diffusion N=1    OK
+CSR/PETSc convection_diffusion N=2    OK
+CSR/PETSc convection_diffusion N=4    OK
+CSR/PETSc convection_diffusion N=8    OK
+CSR/PETSc convection_diffusion N=32   OK
+CSR/PETSc convection_diffusion N=64   OK
+CSR/PETSc convection_diffusion N=128  OK
+CSR/PETSc convection_diffusion N=256  OK
+CSR/PETSc rectangular          N=0    OK
+
+========================================
+       SOLVERS / PETSc - KSP
+========================================
+
+KSP test_id=1: poisson, N=8, CG, Identity, restart=0
+KSP poisson              N=8   CG        Identity restart=0  iter=10/10 OK
+
+KSP test_id=2: poisson, N=8, PCG, Jacobi, restart=0
+KSP poisson              N=8   PCG       Jacobi   restart=0  iter=10/10 OK
+
+KSP test_id=3: poisson, N=8, BiCGSTAB, Identity, restart=0
+KSP poisson              N=8   BiCGSTAB  Identity restart=0  iter=10/10 OK
+
+KSP test_id=4: poisson, N=8, BiCGSTAB, Jacobi, restart=0
+KSP poisson              N=8   BiCGSTAB  Jacobi   restart=0  iter=10/10 OK
+
+KSP test_id=5: poisson, N=8, GMRES, Identity, restart=30
+KSP poisson              N=8   GMRES     Identity restart=30 iter=10/10 OK
+
+KSP test_id=6: poisson, N=8, GMRES, Jacobi, restart=30
+KSP poisson              N=8   GMRES     Jacobi   restart=30 iter=10/10 OK
+
+KSP test_id=7: poisson, N=8, GMRES, Identity, restart=5
+KSP poisson              N=8   GMRES     Identity restart=5  iter=49/49 OK
+
+KSP test_id=8: poisson, N=8, GMRES, Jacobi, restart=5
+KSP poisson              N=8   GMRES     Jacobi   restart=5  iter=49/49 OK
+
+KSP test_id=9: convection_diffusion, N=8, BiCGSTAB, Identity, restart=0
+KSP convection_diffusion N=8   BiCGSTAB  Identity restart=0  iter=15/15 OK
+
+KSP test_id=10: convection_diffusion, N=8, BiCGSTAB, Jacobi, restart=0
+KSP convection_diffusion N=8   BiCGSTAB  Jacobi   restart=0  iter=15/15 OK
+
+KSP test_id=11: convection_diffusion, N=8, GMRES, Identity, restart=30
+KSP convection_diffusion N=8   GMRES     Identity restart=30 iter=19/19 OK
+
+KSP test_id=12: convection_diffusion, N=8, GMRES, Jacobi, restart=30
+KSP convection_diffusion N=8   GMRES     Jacobi   restart=30 iter=19/19 OK
+
+KSP test_id=13: convection_diffusion, N=8, GMRES, Identity, restart=5
+KSP convection_diffusion N=8   GMRES     Identity restart=5  iter=52/52 OK
+
+KSP test_id=14: convection_diffusion, N=8, GMRES, Jacobi, restart=5
+KSP convection_diffusion N=8   GMRES     Jacobi   restart=5  iter=52/52 OK
+
+KSP test_id=15: diagonal_variable, N=0, CG, Identity, restart=0
+KSP diagonal_variable    N=0   CG        Identity restart=0  iter=3/3 OK
+
+KSP test_id=16: diagonal_variable, N=0, PCG, Jacobi, restart=0
+KSP diagonal_variable    N=0   PCG       Jacobi   restart=0  iter=1/1 OK
+
+KSP test_id=17: diagonal_variable, N=0, BiCGSTAB, Identity, restart=0
+KSP diagonal_variable    N=0   BiCGSTAB  Identity restart=0  iter=3/3 OK
+
+KSP test_id=18: diagonal_variable, N=0, BiCGSTAB, Jacobi, restart=0
+KSP diagonal_variable    N=0   BiCGSTAB  Jacobi   restart=0  iter=1/1 OK
+
+KSP test_id=19: diagonal_variable, N=0, GMRES, Identity, restart=3
+KSP diagonal_variable    N=0   GMRES     Identity restart=3  iter=3/3 OK
+
+KSP test_id=20: diagonal_variable, N=0, GMRES, Jacobi, restart=3
+KSP diagonal_variable    N=0   GMRES     Jacobi   restart=3  iter=1/1 OK
+
+KSP test_id=21: exact_initial_guess, N=0, GMRES, Jacobi, restart=3
+KSP exact_initial_guess  N=0   GMRES     Jacobi   restart=3  iter=0/0 OK
+
+KSP test_id=22: homogeneous, N=0, GMRES, Jacobi, restart=3
+KSP homogeneous          N=0   GMRES     Jacobi   restart=3  iter=1/1 OK
+
+========================================
+         PARAMETROS INVALIDOS
+========================================
+Parametros csr_null_matrix                OK
+Parametros csr_null_output                OK
+Parametros csr_invalid_dimension          OK
+Parametros solve_null_matrix              OK
+Parametros solve_null_info                OK
+Parametros solve_invalid_dimension        OK
+Parametros solve_invalid_tol              OK
+Parametros solve_invalid_max_iter         OK
+Parametros solve_invalid_restart          OK
+Parametros solve_invalid_method           OK
+
+========================================
+            RESULTADO FINAL
+========================================
+CSR/MatVec: 17/17
+KSP: 22/22
+Parametros invalidos: 10/10
+Total: 49/49 (esperado: 49)
+Diretorio de saida: results/validation_o3/ksp/validation
+Todos os testes passaram.
+
+KSP validation: COMPLETED (code=0)
+real 0.29
+user 0.05
+sys 0.01
