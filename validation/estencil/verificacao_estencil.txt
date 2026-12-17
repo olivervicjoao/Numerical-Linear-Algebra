@@ -1,0 +1,2 @@
+N=4 gamma=0 nnz=64 max_abs_error=0 PASS
+N=4 gamma=20 nnz=64 max_abs_error=0 PASS

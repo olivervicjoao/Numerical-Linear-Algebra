@@ -43,6 +43,12 @@ if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(USE_SLEPC "Enable the optional SLEPc comparison" OFF)
+set(TP_RELEASE_OPT "-O2" CACHE STRING "Optimization flag for Release builds")
+set_property(CACHE TP_RELEASE_OPT PROPERTY STRINGS -O2 -O3)
+if(NOT TP_RELEASE_OPT MATCHES "^-O[23]$")
+  message(FATAL_ERROR "TP_RELEASE_OPT must be -O2 or -O3")
+endif()
+message(STATUS "Release optimization: ${TP_RELEASE_OPT}")
 
 # Prefer the OpenBLAS backend used by Homebrew PETSc, including LAPACKE.
 # Discover keg-only prefixes without hardcoding the Homebrew installation path.
@@ -170,7 +176,7 @@ target_include_directories(tp PRIVATE
 target_compile_definitions(tp PRIVATE _POSIX_C_SOURCE=200809L)
 target_compile_options(tp PRIVATE
     -Wall -Wextra -Wpedantic
-    $<$<CONFIG:Release>:-O2>
+    $<$<CONFIG:Release>:${TP_RELEASE_OPT}>
 )
 
 if(USE_SLEPC)
@@ -224,7 +230,7 @@ foreach(_target IN ITEMS test_matvec_timing regression_krylov test_petsc_timing)
   target_compile_definitions(${_target} PRIVATE _POSIX_C_SOURCE=200809L)
   target_compile_options(${_target} PRIVATE
       -Wall -Wextra -Wpedantic
-      $<$<CONFIG:Release>:-O2>
+      $<$<CONFIG:Release>:${TP_RELEASE_OPT}>
   )
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(${_target} PRIVATE m)
@@ -254,3 +260,30 @@ endif()
 message(STATUS "Project: ${PROJECT_NAME}")
 message(STATUS "Version: ${PROJECT_VERSION}")
 message(STATUS "Codename: ${PROJECT_CODENAME}")
+
+# Spectral methods: independent validation and experiments.
+set(EIGEN_TEST_SOURCES
+    ${KRYLOV_TEST_SOURCES}
+    "${SRC_DIR}/eigenvalues.c"
+    "${SRC_DIR}/lapack_wrapper.c"
+)
+
+foreach(_target IN ITEMS test_eigenvalues test_lapack experiment_eigenvalues)
+  add_executable(${_target}
+      "${TEST_DIR}/${_target}.c"
+      ${EIGEN_TEST_SOURCES}
+  )
+  target_include_directories(${_target} PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+      "${SRC_DIR}"
+  )
+  target_compile_definitions(${_target} PRIVATE _POSIX_C_SOURCE=200809L)
+  target_compile_options(${_target} PRIVATE
+      -Wall -Wextra -Wpedantic
+      $<$<CONFIG:Release>:${TP_RELEASE_OPT}>
+  )
+  target_link_libraries(${_target} PRIVATE PkgConfig::LINALG)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(${_target} PRIVATE m)
+  endif()
+endforeach()

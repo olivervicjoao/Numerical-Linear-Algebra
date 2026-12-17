@@ -1,0 +1,15 @@
+PETSc / KSP validation
+PETSc Release Version 3.26.1, Oct 31, 2026
+MPI processes: 1
+tol = 1e-8; max_iter = 20000; gamma = 20
+Validation, not a performance benchmark.
+KSP options may override the wrapper configuration.
+
+CSR/MatVec: 17/17
+KSP comparisons: 22/22
+Invalid parameters: 10/10
+Invalid-parameter suite error: 0
+Total: 49/49 (expected 49 tests)
+Numerical validation: PASS
+PETSc residual history is not exposed by petsc_solve().
+Use -ksp_monitor_true_residual for the PETSc iteration log.

@@ -1,6 +1,6 @@
 # Matrizes externas — SuiteSparse Matrix Collection
 
-Baixe o formato **Matrix Market (MM)** em cada página, extraia o arquivo `.tar.gz` e coloque apenas a matriz principal `.mtx` no caminho indicado. Os arquivos originais não devem subir para o Git, conforme o enunciado. `inventory.csv` descreve as matrizes locais da campanha; `test_matrix.mtx` é uma pequena matriz sintética de teste, não uma matriz externa.
+Baixe o formato **Matrix Market (MM)** em cada página, extraia o arquivo `.tar.gz` e coloque apenas a matriz principal `.mtx` no caminho indicado. Os arquivos originais não devem subir para o Git, conforme o enunciado. `inventory.csv` descreve as matrizes locais da campanha. Os testes espectrais constroem suas matrizes sintéticas em memória.
 
 | Caminho relativo a esta pasta | Fonte |
 |---|---|

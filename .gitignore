@@ -311,3 +311,7 @@ results/
 play_test_command.txt
 
 **/**/*.zip
+build-o3/
+
+# Preserve experimental validation logs
+!/validation/**/*.log

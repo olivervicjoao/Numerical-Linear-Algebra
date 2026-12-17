@@ -1,0 +1,20 @@
+
+>>> ./build-o3/regression_krylov
+apache1,GMRES,Jacobi,iter=32,full=0,restarts=0,matvecs=35,status=0,res=9.943451240976e-09,OK
+apache1,PETSc,GMRES,iter=34,reason=2,res=9.844161987060e-09
+Pres_Poisson,GMRES,Jacobi,iter=11457,full=0,restarts=0,matvecs=11840,status=0,res=9.975568518002e-09,OK
+Pres_Poisson,PETSc,GMRES,iter=10061,reason=2,res=9.964427751981e-09
+Poisson_N8,GMRES,Identity,iter=49,full=0,restarts=0,matvecs=60,status=0,res=7.686689199362e-09,OK
+Poisson_N8,BiCGSTAB,Identity,iter=10,full=9,restarts=0,matvecs=21,status=0,res=2.904538436377e-15,OK
+CD_N64_gamma100,BiCGSTAB,Identity,iter=186,full=184,restarts=1,matvecs=373,status=0,res=8.301241875174e-09,OK
+CD_N128_gamma100,BiCGSTAB,Identity,iter=382,full=380,restarts=1,matvecs=765,status=0,res=9.863186906531e-09,OK
+CD_N64_gamma100_limit1,BiCGSTAB,Identity,iter=1,full=1,restarts=0,matvecs=4,status=1,res=3.299446284662e+00,OK
+Poisson_N8,GMRES,Jacobi,iter=49,full=0,restarts=0,matvecs=60,status=0,res=7.687020295138e-09,OK
+Poisson_N8,BiCGSTAB,Jacobi,iter=10,full=9,restarts=0,matvecs=21,status=0,res=3.332663408790e-15,OK
+CD_N64_gamma100,BiCGSTAB,Jacobi,iter=195,full=193,restarts=1,matvecs=391,status=0,res=9.961906296542e-09,OK
+CD_N128_gamma100,BiCGSTAB,Jacobi,iter=391,full=389,restarts=1,matvecs=783,status=0,res=4.391008959443e-09,OK
+CD_N64_gamma100_limit1,BiCGSTAB,Jacobi,iter=1,full=1,restarts=0,matvecs=4,status=1,res=3.299446284662e+00,OK
+Regression: 0 failures
+real 10.11
+user 9.12
+sys 0.02
